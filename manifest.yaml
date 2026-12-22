@@ -1,0 +1,36 @@
+display_information:
+  name: Moments
+  description: A work friend who remembers what matters to you, checks in at the right moment, and can't read your workspace.
+  background_color: "#3b4a6b"
+features:
+  app_home:
+    home_tab_enabled: true
+    messages_tab_enabled: true
+    # Check-ins arrive here, but people can't type to the bot: no free-text chat.
+    messages_tab_read_only_enabled: true
+  bot_user:
+    display_name: Moments
+    always_online: false
+  shortcuts:
+    - name: Add a moment
+      type: global
+      callback_id: add_moment
+      description: Tell Moments about something coming up
+    - name: Talk this through
+      type: message
+      callback_id: talk_through
+      description: Get a calm reading of a message and a draft reply
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - commands
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_home_opened
+  interactivity:
+    is_enabled: true
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

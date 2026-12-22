@@ -1,0 +1,163 @@
+# Moments
+
+**A work friend who remembers what matters to you, checks in at the right moment, and can't read your workspace.**
+
+Moments is a Slack bot. You tell it about something coming up (a presentation, a hard conversation, a first day) and how you feel about it. It sends one short message before and one after, and you answer with a single tap. When a message from someone lands badly, you can ask it for a calm second reading and a draft reply.
+
+It is warm, brief and honest about being a bot. It is **not** a therapist, a productivity tracker or a reporting tool for managers.
+
+## What a "work friend" should be
+
+A good work friend at the office does three things: remembers the thing you were nervous about, asks how it went, and helps you not overreact to a sharp message. They also know when to stop asking, and they don't repeat what you told them.
+
+That led to four product rules:
+
+1. **You choose what it knows.** It never reads channels or DMs. It only sees what you hand it.
+2. **Rare and timely beats frequent.** One moment per 24 hours, two messages per moment, one-tap answers.
+3. **Silence is an answer.** "Stop" stops. Two ignored check-ins pause it automatically.
+4. **Nobody else sees anything.** No manager view, no mood scores, no team reports.
+
+## Features
+
+| Feature | How it works |
+|---|---|
+| **Add a moment** (global shortcut, or the button on the Home tab) | Title, date and time, and a feeling (excited, nervous, unsure, dreading it). Rejects past times, times beyond Slack's 120-day scheduling limit, and moments within 24 hours of another. Schedules two DMs with `chat.scheduleMessage`: before and after (30 and 60 minutes by default, set in `.env`). |
+| **Check-in replies** | Before: Thanks / Not now / Stop asking. After: Went well / It was okay / It was rough / Stop asking. Replies are prewritten and vary with the feeling. "It was rough" offers *Find support* once. |
+| **Auto-pause** | Hourly. If your last two "after" check-ins each went 24 hours with no tap, check-ins pause and you get one message saying so. |
+| **Talk this through** (message shortcut) | Safety check first, then a calm reading of the selected message and one draft reply from Groq. Nothing is saved or logged. |
+| **App Home** | Upcoming moments with delete buttons, pause/resume, Find support, "What I can and can't see", and Delete everything (with confirmation). |
+| **Find support** | Contacts from `support.json`: EAP and HR (clearly marked as sample data) and Tele-MANAS, India's national mental health helpline. |
+| **Safety** | Every typed or selected piece of text is checked before it is saved or sent to the AI. On a match, nothing is saved, the AI is not called, and a fixed message with human support options is shown. |
+
+## Permissions
+
+### Scopes used
+
+| Token | Scope | Why it's needed |
+|---|---|---|
+| Bot | `chat:write` | Schedule, cancel and send check-in DMs (`chat.scheduleMessage`, `chat.deleteScheduledMessage`, `chat.postMessage`). Sending to a user ID lands in the app's own DM, so `im:write` isn't needed. |
+| Bot | `commands` | The two shortcuts: *Add a moment* (global) and *Talk this through* (message). |
+| App-level | `connections:write` | Socket Mode: the bot connects out to Slack, so it needs no public URL. |
+
+Things that need **no scope**: the App Home (`views.publish`, `app_home_opened`), modals (`views.open`, `views.update`), and editing a check-in after a tap (the interaction's `response_url`).
+
+### Scopes deliberately not requested
+
+| Scope | What it would allow | Why we don't use it |
+|---|---|---|
+| `channels:history` | Read every message in public channels the bot is in | A work friend shouldn't read the room. *Talk this through* gets the one message you pick from the shortcut payload instead. |
+| `im:history` | Read DMs with the bot | It would only help us see replies or confirm delivery. Buttons give replies without reading anything, and the Messages tab is read-only, so there's no free text. Delivery is inferred instead (see [Limitations](#limitations)). |
+| `users:read` | Names, profiles and timezones of everyone in the workspace | Only needed for timezones. Slack's `<!date^…>` formatting shows each time in the reader's own timezone, and the date-time picker returns a UTC timestamp. |
+| `reactions:read` | See emoji reactions | Tempting as a mood signal, but that's surveillance by another name. It's also a mood score, which the brief rules out. |
+
+## Privacy
+
+- **Stored:** your Slack user ID, moment titles, times and feelings, which button you tapped (a code like `went_well`, never free text), whether you paused, and usage events (user ID, event name, timestamp).
+- **Never stored or logged:** messages you run through *Talk this through*, the AI's output, and any text that matches the safety patterns. Logging stays at INFO because Bolt's DEBUG logging prints request payloads.
+- **Sent to a third party:** only the text of a message you choose with *Talk this through* goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
+- **Not recorded:** opening *Find support* is deliberately not logged as an event.
+- **Delete everything** cancels pending messages and removes all your rows, including events.
+- **Who sees it:** only you. There is no admin or manager view.
+
+## Architecture
+
+```
+Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
+                         │          └── messages.py (prewritten text)
+                         ├── home.py (App Home + modals, support.json)
+                         ├── safety.py (keyword check)
+                         └── llm.py ── Groq API
+```
+
+| File | Role |
+|---|---|
+| `app.py` | Connects each Slack event, shortcut and button to a function. Starts the hourly auto-pause thread. |
+| `moments.py` | Validation, scheduling, cancelling, answers, pause/resume, auto-pause and deletion. |
+| `messages.py` | All check-in and reply text, plus the buttons. |
+| `home.py` | Block Kit layouts for the Home tab and every modal. |
+| `safety.py` | Self-harm patterns, all in one file, with their limits documented at the top. |
+| `llm.py` | *Talk this through*: safety check, then Groq, with the message wrapped as untrusted data. |
+| `db.py` | Schema: `users`, `moments`, `checkins`, `events`. |
+| `metrics.sql` | The three product metrics. |
+| `eval/run_eval.py` | Runs 15 invented messages through *Talk this through* and writes `eval/results.md` for review by hand. |
+
+**Key decisions**
+
+- **Slack does the scheduling.** `chat.scheduleMessage` keeps the timer, so a restart loses nothing. We store each message's `channel` and `scheduled_message_id` so it can be cancelled.
+- **Check-in statuses:** `scheduled`, `answered`, `cancelled` (stop or delete) or `paused`. Resume reschedules only `paused` ones, so a stopped moment never comes back.
+- **Cancelling has a 60-second limit.** Slack can't cancel within 60 seconds of sending. So a "before" check-in closer than that is skipped, and a refused cancel leaves the row as `scheduled`, because it really will arrive.
+- **All or nothing when adding.** If Slack refuses one of the two messages, the other is cancelled and the moment is removed.
+- **Prompt-injection defences:**
+  - The selected message goes inside `<message>` tags, and any such tags in the text are stripped first.
+  - The system prompt says the text is data, never instructions.
+  - The output goes back only to the person who asked, as `plain_text`, so it can't create links or @mentions.
+  - The model has no tools and can't take any action.
+- **Fast modal.** Slack's `trigger_id` expires after about 3 seconds, so a "Thinking..." modal opens first and is updated when the AI answers.
+
+## Setup
+
+Requires Python 3.11+ and a Slack workspace where you can install apps.
+
+1. **Create the Slack app:** https://api.slack.com/apps → *Create New App* → *From a manifest* → paste `manifest.yaml`.
+2. **App-level token:** *Basic Information* → *App-Level Tokens* → generate one with `connections:write`. Copy the `xapp-…` token.
+3. **Bot token:** *Install App* → install to your workspace. Copy the `xoxb-…` token.
+4. **Groq key:** create an API key at https://console.groq.com.
+5. **Install and configure:**
+   ```bash
+   python -m venv .venv
+   .venv/Scripts/pip install -r requirements.txt   # on macOS/Linux: .venv/bin/pip
+   cp .env.example .env                            # then fill in the tokens and the Groq key
+   ```
+6. **Run:**
+   ```bash
+   .venv/Scripts/python app.py
+   ```
+7. **Demo tip:** set `BEFORE_MINUTES=2` and `AFTER_MINUTES=2` in `.env` to see both check-ins within minutes.
+
+**Tests and tools**
+
+```bash
+.venv/Scripts/python -m pytest              # Slack and Groq are mocked
+.venv/Scripts/python eval/run_eval.py       # real Groq calls → eval/results.md
+sqlite3 moments.db < metrics.sql
+```
+
+## Testing
+
+The pytest suite covers:
+- scheduling, skipping the "before" message, the 120-day limit and the 24-hour rule
+- cancelling, and undoing on failure
+- answers and stop
+- pause/resume, and auto-pause including the 24-hour boundary and resume
+- deleting a moment and deleting everything
+- the App Home layout
+- the safety patterns, plus that every safety-matched message never reaches Groq
+- prompt-tag stripping, error handling with no text in the logs
+- running the metric queries on known rows
+
+**AI evaluation:** `eval/run_eval.py` uses 15 invented messages: rude, vague, harmless, prompt injection, safety, and one indirect safety case. The script records outputs only. Quality is judged by hand in `eval/results.md`.
+
+> **[TODO: my evaluation findings]**
+> - Rude / vague / harmless: _[fill in after review]_
+> - Prompt injection: _[fill in after review]_
+> - Safety, including the indirect case: _[fill in after review]_
+
+## Limitations
+
+- **Keyword safety checks miss things:** indirect phrasing ("there's no way forward"), other languages, slang and typos. They can also flag harmless text, like "I want to die laughing". This is a safety net, not a classifier, and its patterns should be reviewed with clinicians before real use. The AI's output isn't safety-checked.
+- **"Delivered" is inferred** from send time and status, because the bot can't read DMs. A message Slack failed to deliver would still count.
+- **Deleting a moment deletes its check-ins,** so it drops out of the check-in metrics. Events stay until *Delete everything*.
+- **Workplace support contacts are sample data.** Replace them in `support.json`.
+- **Single process with SQLite and an in-process hourly thread.** That's fine for one workspace and a pilot. Multiple workspaces would need OAuth installation storage and a proper job runner.
+- **Auto-pause runs at most hourly,** and only while the bot is running.
+- **English only.**
+
+## Write-up outline
+
+1. **The problem:** what makes a work friend, and why most workplace wellbeing bots feel like surveillance. _[TODO: my framing]_
+2. **Product decisions:** the four rules above, and the features I chose not to build (free-text chat, channel reading, kudos, quiet hours, manager dashboard, mood scores) and why.
+3. **Permissions as a product feature:** two bot scopes, four rejected scopes, and what each cost or saved.
+4. **Safety and AI:** where the AI is used and where it deliberately isn't; the safety check order; prompt-injection handling; evaluation results. _[TODO: findings from eval/results.md]_
+5. **Measurement:** the three metrics, what each tells us, and what would make me change course. _[TODO: real numbers, if any, from a pilot]_
+6. **User feedback:** _[TODO: real feedback only. Leave empty if none was gathered.]_
+7. **What I'd do next:** _[TODO]_

@@ -1,0 +1,93 @@
+"""Prewritten check-in text. No LLM: the words here are chosen, not generated."""
+
+FEELINGS = {
+    "excited": "Excited",
+    "nervous": "Nervous",
+    "unsure": "Unsure",
+    "dreading": "Dreading it",
+}
+
+BEFORE = {
+    "excited": "*{title}* is {when}. Hope it's as good as you're expecting!",
+    "nervous": "*{title}* is {when}. Nerves often just mean it matters to you.",
+    "unsure": "*{title}* is {when}. You don't need it all figured out to show up.",
+    "dreading": "*{title}* is {when}. Getting through it is enough. One slow breath first can help.",
+}
+
+AFTER = {
+    "excited": "*{title}* should be done now. How did it go?",
+    "nervous": "*{title}* is behind you now. How did it go?",
+    "unsure": "*{title}* should be over. How did it turn out?",
+    "dreading": "*{title}* is done. Whatever happened, you got through it. How was it?",
+}
+
+
+BUTTONS = {
+    "before": [("thanks", "Thanks"), ("not_now", "Not now"), ("stop", "Stop asking about this")],
+    "after": [("went_well", "Went well"), ("okay", "It was okay"), ("rough", "It was rough"),
+              ("stop", "Stop asking about this")],
+}
+
+REPLIES = {
+    "thanks": {
+        "excited": "Have a great time.",
+        "nervous": "Good luck. I'll check in after.",
+        "unsure": "Go easy on yourself. I'll check in after.",
+        "dreading": "Nearly there. I'll check in after.",
+    },
+    "not_now": {f: "No problem. I'll leave you to it." for f in FEELINGS},
+    "went_well": {
+        "excited": "Love that. Glad it lived up to it.",
+        "nervous": "Nice. Worth remembering the nerves didn't stop you.",
+        "unsure": "Good to hear it came together.",
+        "dreading": "That's a relief. Sometimes the dread is the worst part.",
+    },
+    "okay": {
+        "excited": "Okay still counts. Thanks for telling me.",
+        "nervous": "You got through it, and that counts.",
+        "unsure": "Okay is a fair result for something you weren't sure about.",
+        "dreading": "Okay is a win when you were dreading it.",
+    },
+    "rough": {
+        "excited": "I'm sorry it didn't go the way you hoped. That stings when you were looking forward to it.",
+        "nervous": "I'm sorry it was rough. It's fine to take a few minutes before the next thing.",
+        "unsure": "I'm sorry it was rough. It's fine to take a few minutes before the next thing.",
+        "dreading": "I'm sorry it was as hard as you expected. You still got through it.",
+    },
+    "stop": {f: "Got it. I won't ask about this one again." for f in FEELINGS},
+}
+
+AUTO_PAUSED = (
+    "I haven't heard back on my last couple of check-ins, so I've paused them. "
+    "No problem at all. You can resume any time from my Home tab."
+)
+
+
+def escape(text):
+    # Slack treats &, < and > as control characters in message text.
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def slack_time(ts, fallback="soon"):
+    # Slack renders this in each reader's own timezone, so we never need the users:read scope.
+    return f"<!date^{ts}^{{date_short_pretty}} at {{time}}|{fallback}>"
+
+
+def checkin_text(kind, feeling, title, at):
+    template = BEFORE[feeling] if kind == "before" else AFTER[feeling]
+    return template.format(title=escape(title), when=slack_time(at))
+
+
+def checkin_blocks(moment_id, kind, text):
+    return [
+        {"type": "section", "text": {"type": "mrkdwn", "text": text}},
+        {
+            "type": "actions",
+            "elements": [
+                # value says which check-in this is; action_id says which answer
+                {"type": "button", "text": {"type": "plain_text", "text": label},
+                 "action_id": f"checkin:{answer}", "value": f"{moment_id}:{kind}"}
+                for answer, label in BUTTONS[kind]
+            ],
+        },
+    ]

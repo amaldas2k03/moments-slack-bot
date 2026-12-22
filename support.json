@@ -1,0 +1,21 @@
+{
+  "contacts": [
+    {
+      "name": "Employee Assistance Programme",
+      "detail": "Free, confidential counselling for you and your family. Call 1800-000-0000.",
+      "sample": true
+    },
+    {
+      "name": "HR team",
+      "detail": "Message the People team or email people@example.com.",
+      "sample": true
+    },
+    {
+      "name": "Tele-MANAS (India)",
+      "detail": "Free, 24x7 mental health support from the Ministry of Health and Family Welfare. Call 14416 or 1-800-891-4416.",
+      "sample": false,
+      "source": "https://telemanas.mohfw.gov.in/"
+    }
+  ],
+  "emergency": "If you or someone else is in immediate danger, call 112."
+}

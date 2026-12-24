@@ -86,6 +86,7 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
 - **Slack does the scheduling.** `chat.scheduleMessage` keeps the timer, so a restart loses nothing. We store each message's `channel` and `scheduled_message_id` so it can be cancelled.
 - **Check-in statuses:** `scheduled`, `answered`, `cancelled` (stop or delete) or `paused`. Resume reschedules only `paused` ones, so a stopped moment never comes back.
 - **Cancelling has a 60-second limit.** Slack can't cancel within 60 seconds of sending. So a "before" check-in closer than that is skipped, and a refused cancel leaves the row as `scheduled`, because it really will arrive.
+- **In practice the limit is closer to 5 minutes.** In live testing, Slack accepted cancels 3-4 minutes before sending (`ok: true`) and sent the message anyway; a cancel 10 minutes ahead worked. With the default 30/60-minute timings, "Stop" on the "before" message comes at least 90 minutes before the "after" one, so this only affects very short demo timings.
 - **All or nothing when adding.** If Slack refuses one of the two messages, the other is cancelled and the moment is removed.
 - **Prompt-injection defences:**
   - The selected message goes inside `<message>` tags, and any such tags in the text are stripped first.
@@ -112,7 +113,7 @@ Requires Python 3.11+ and a Slack workspace where you can install apps.
    ```bash
    .venv/Scripts/python app.py
    ```
-7. **Demo tip:** set `BEFORE_MINUTES=2` and `AFTER_MINUTES=2` in `.env` to see both check-ins within minutes.
+7. **Demo tip:** set `BEFORE_MINUTES=2` and `AFTER_MINUTES=2` in `.env` to see both check-ins within minutes. To demo "Stop asking" cancelling the "after" message, use `AFTER_MINUTES=10` or more (see the 5-minute note under Key decisions).
 
 **Tests and tools**
 
@@ -145,7 +146,7 @@ The pytest suite covers:
 ## Limitations
 
 - **Keyword safety checks miss things:** indirect phrasing ("there's no way forward"), other languages, slang and typos. They can also flag harmless text, like "I want to die laughing". This is a safety net, not a classifier, and its patterns should be reviewed with clinicians before real use. The AI's output isn't safety-checked.
-- **"Delivered" is inferred** from send time and status, because the bot can't read DMs. A message Slack failed to deliver would still count.
+- **"Delivered" is inferred** from send time and status, because the bot can't read DMs. A message Slack failed to deliver would still count, and a message cancelled less than about 5 minutes before sending is marked `cancelled` even though Slack still sends it.
 - **Deleting a moment deletes its check-ins,** so it drops out of the check-in metrics. Events stay until *Delete everything*.
 - **Workplace support contacts are sample data.** Replace them in `support.json`.
 - **Single process with SQLite and an in-process hourly thread.** That's fine for one workspace and a pilot. Multiple workspaces would need OAuth installation storage and a proper job runner.

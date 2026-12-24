@@ -113,3 +113,11 @@ def test_support_modal_labels_sample_contacts():
     dump = json.dumps(home.support_modal())
     assert dump.count("sample data") == 2
     assert "14416" in dump
+
+
+def test_no_button_has_an_empty_value():
+    # Slack rejects the whole view if any button has value "".
+    view = home.home_view("U1", [{"id": 1, "title": "Demo", "feeling": "nervous", "at": NOW}], paused=False)
+    buttons = [e for b in view["blocks"] for e in b.get("elements", []) + [b.get("accessory") or {}]
+               if e.get("type") == "button"]
+    assert buttons and all(b.get("value", "x") != "" for b in buttons)

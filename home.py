@@ -18,8 +18,10 @@ def context(mrkdwn):
     return {"type": "context", "elements": [{"type": "mrkdwn", "text": mrkdwn}]}
 
 
-def button(label, action_id, value="", style=None, confirm=None):
-    b = {"type": "button", "text": text(label), "action_id": action_id, "value": value}
+def button(label, action_id, value=None, style=None, confirm=None):
+    b = {"type": "button", "text": text(label), "action_id": action_id}
+    if value:  # Slack rejects an empty string, so leave the field out instead
+        b["value"] = value
     if style:
         b["style"] = style
     if confirm:

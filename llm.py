@@ -42,7 +42,7 @@ def read_message(text):
         ],
         response_format={"type": "json_object"},
         temperature=0.4,
-        max_tokens=400,
+        max_tokens=1000,  # gpt-oss reasons before answering; at 400 it sometimes ran out before writing any JSON
     )
     result = json.loads(resp.choices[0].message.content)
     if not (isinstance(result.get("reading"), str) and isinstance(result.get("draft"), str)):

@@ -176,9 +176,9 @@ def talk_modal(status, result):
     else:
         # AI output goes in plain_text so it can't render links or @mentions.
         blocks = [
-            section("*A calm reading*"),
+            section("*How I'd read it*"),
             {"type": "section", "text": text(result["reading"])},
-            section("*A reply you could send*"),
+            section("*You could say*"),
             {"type": "section", "text": text(result["draft"])},
             context("This is an AI suggestion and may be wrong. Change it so it sounds like you."),
             context(AI_NOTICE),

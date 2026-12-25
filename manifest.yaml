@@ -10,7 +10,8 @@ features:
     messages_tab_read_only_enabled: true
   bot_user:
     display_name: Moments
-    always_online: false
+    # Without this the bot looks away even while running. The dot stays green if the bot is down, so don't use it to monitor.
+    always_online: true
   shortcuts:
     - name: Add a moment
       type: global

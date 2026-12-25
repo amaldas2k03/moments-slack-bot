@@ -5,6 +5,8 @@
 -- a check-in whose send time has passed and that wasn't cancelled or paused first
 -- (status 'scheduled' = delivered but never tapped, 'answered' = delivered and tapped).
 -- Deleting a moment deletes its check-ins, so deleted moments drop out of 1 and 2.
+-- Moments and events are purged after 90 days, so every metric covers roughly the last 90 days.
+-- In 3, "first moment" therefore means the first one still on record.
 
 
 -- 1. Engagement: % of delivered check-ins that got any button tap

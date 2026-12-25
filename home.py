@@ -115,8 +115,8 @@ def info_modal(title, blocks):
 def support_blocks():
     blocks = []
     for c in SUPPORT["contacts"]:
-        label = " _(sample data: replace with your organisation's real contact)_" if c["sample"] else ""
-        blocks.append(section(f"*{c['name']}*{label}\n{c['detail']}"))
+        label = ":warning: *SAMPLE, NOT A REAL CONTACT*\n" if c["sample"] else ""
+        blocks.append(section(f"{label}*{c['name']}*\n{c['detail']}"))
     blocks.append(context(SUPPORT["emergency"]))
     return blocks
 
@@ -127,15 +127,17 @@ def support_modal():
                       + support_blocks())
 
 
-def safety_modal():
-    # Fixed text, never generated. Shown instead of saving the text or calling the AI.
+def safety_modal(sent_to_ai=False):
+    # Fixed text, never generated. Shown instead of saving the text, calling the AI or showing its output.
+    privacy = ("I haven't saved this message. It was sent to Groq, an AI provider, before I showed you this."
+               if sent_to_ai else "I didn't save what you wrote or send it anywhere.")
     return info_modal("You're not alone", [
         section("It sounds like you might be going through something really painful. I'm only a bot, "
                 "so I'm not the right help for this, but you deserve support from a person, "
                 "right now if you can."),
         {"type": "divider"},
         *support_blocks(),
-        context("I didn't save what you wrote or send it anywhere."),
+        context(privacy),
     ])
 
 
@@ -151,7 +153,8 @@ def privacy_modal():
                 "- Your name, profile, email or timezone\n"
                 "- Reactions, files or who you talk to"),
         section("*Who sees your data*\nOnly you. There are no reports for managers or anyone else. "
-                "*Delete everything* on the Home tab removes all of it."),
+                "Moments and usage records are deleted after 90 days, and *Delete everything* on the "
+                "Home tab removes all of it now."),
     ])
 
 
@@ -167,8 +170,8 @@ def thinking_modal():
 
 
 def talk_modal(status, result):
-    if status == "safety":
-        return safety_modal()
+    if status in ("safety", "safety_output"):
+        return safety_modal(sent_to_ai=status == "safety_output")
     if status == "empty":
         blocks = [section("There's no text in that message for me to read. It might be only an image or a file.")]
     elif status == "error":

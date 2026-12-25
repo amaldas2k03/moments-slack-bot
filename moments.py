@@ -9,6 +9,11 @@ import messages
 DAY = 24 * 60 * 60
 MAX_AHEAD = 120 * DAY  # Slack's limit for chat.scheduleMessage
 MIN_LEAD = 60  # Slack can't cancel a message within 60s of sending, so don't schedule one that close
+KEEP_FOR = 90 * DAY  # long enough to look back over a quarter
+
+# A moment is active until its "after" check-in is due. Uses the stored time, so env changes don't affect old moments.
+ACTIVE = "EXISTS (SELECT 1 FROM checkins c WHERE c.moment_id = moments.id AND c.kind = 'after' AND c.post_at > ?)"
+STOPPED = "EXISTS (SELECT 1 FROM checkins c WHERE c.moment_id = moments.id AND c.answer = 'stop')"
 
 
 def offsets():
@@ -26,7 +31,8 @@ def validate(user_id, at, now=None):
         return "That's too far ahead for Slack to schedule a check-in. Try something within about 4 months."
     with db.connect() as conn:
         clash = conn.execute(
-            "SELECT 1 FROM moments WHERE user_id = ? AND ABS(at - ?) < ?", (user_id, at, DAY)
+            f"SELECT 1 FROM moments WHERE user_id = ? AND ABS(at - ?) < ? AND {ACTIVE} AND NOT {STOPPED}",
+            (user_id, at, DAY, now),
         ).fetchone()
     if clash:
         return "You already have a moment within 24 hours of this one. One at a time keeps check-ins meaningful."
@@ -186,10 +192,11 @@ def resume(client, user_id, now=None):
 
 
 def upcoming(user_id, now=None):
+    """Active moments, including one that has started but hasn't had its "after" check-in yet."""
     now = now or int(time.time())
     with db.connect() as conn:
         return conn.execute(
-            "SELECT id, title, feeling, at FROM moments WHERE user_id = ? AND at > ? ORDER BY at", (user_id, now)
+            f"SELECT id, title, feeling, at FROM moments WHERE user_id = ? AND {ACTIVE} ORDER BY at", (user_id, now)
         ).fetchall()
 
 
@@ -203,6 +210,15 @@ def delete_moment(client, user_id, moment_id):
     cancel_pending(client, moment_id)
     with db.connect() as conn:
         conn.execute("DELETE FROM moments WHERE id = ?", (moment_id,))  # check-ins go with it (cascade)
+
+
+def purge_old(now=None):
+    """Hourly: delete moments (check-ins cascade) and events past KEEP_FOR. Users stay, or a pause would be lost."""
+    cutoff = (now or int(time.time())) - KEEP_FOR
+    with db.connect() as conn:
+        # By moment time, not created_at: a moment can be added months ahead.
+        conn.execute("DELETE FROM moments WHERE at < ?", (cutoff,))
+        conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
 
 
 def delete_everything(client, user_id):

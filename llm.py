@@ -60,14 +60,20 @@ def read_message(text):
 
 
 def talk_through(text):
-    """Return ("empty"|"safety"|"error"|"ok", result). The safety check always runs before Groq."""
+    """Return ("empty"|"safety"|"safety_output"|"error"|"ok", result).
+
+    The safety check always runs before Groq, then again on what Groq wrote.
+    """
     text = (text or "").strip()
     if not text:
         return "empty", None
     if safety.is_risky(text):
         return "safety", None
     try:
-        return "ok", read_message(text[:MAX_CHARS])
+        result = read_message(text[:MAX_CHARS])
     except Exception as e:  # timeouts, API errors, bad JSON: all get the same kind message
         logging.warning("talk this through failed: %s", type(e).__name__)
         return "error", None
+    if safety.is_risky(result["reading"]) or safety.is_risky(result["draft"]):
+        return "safety_output", None
+    return "ok", result

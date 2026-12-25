@@ -40,6 +40,22 @@ def test_rejects_moment_within_24_hours_of_another(client):
     assert moments.validate("U2", NOW + 20 * HOUR, now=NOW) is None  # other users don't clash
 
 
+def test_24_hour_rule_ignores_finished_moments(client):
+    moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
+    after_due = NOW + 3 * HOUR
+    assert moments.validate("U1", NOW + 5 * HOUR, now=after_due - 1)  # check-in still to come
+    assert moments.validate("U1", NOW + 5 * HOUR, now=after_due) is None
+
+
+def test_24_hour_rule_ignores_stopped_moments(client):
+    moment_id = moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
+    moments.answer(client, "U1", f"{moment_id}:before", "thanks")
+    assert moments.validate("U1", NOW + 5 * HOUR, now=NOW)  # only "stop" frees the slot
+    other = moments.add(client, "U2", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
+    moments.answer(client, "U2", f"{other}:before", "stop")
+    assert moments.validate("U2", NOW + 5 * HOUR, now=NOW) is None
+
+
 # --- scheduling ---
 
 def test_schedules_before_and_after_and_stores_ids(client):

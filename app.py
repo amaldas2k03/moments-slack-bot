@@ -137,16 +137,20 @@ def on_talk_through(ack, shortcut, client):
     client.views_update(view_id=opened["view"]["id"], view=home.talk_modal(status, result))
 
 
-def hourly_auto_pause():
+def hourly_jobs():
     while True:
         try:
             moments.auto_pause(app.client)
         except Exception:
             logging.exception("auto-pause run failed")  # keep the loop alive; try again next hour
+        try:
+            moments.purge_old()
+        except Exception:
+            logging.exception("purge run failed")
         time.sleep(60 * 60)
 
 
 if __name__ == "__main__":
     db.init()
-    threading.Thread(target=hourly_auto_pause, daemon=True).start()
+    threading.Thread(target=hourly_jobs, daemon=True).start()
     SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start()

@@ -1,7 +1,9 @@
+import json
 from unittest.mock import MagicMock
 
 import pytest
 
+import home
 import llm
 import safety
 
@@ -65,6 +67,18 @@ def test_safe_message_gets_reading_and_draft(groq):
     assert sent[0]["role"] == "system"
     assert sent[1]["content"] == "<message>\nWhy isn't this done yet?\n</message>"
 
+
+@pytest.mark.parametrize("reading, draft", [("They want to die.", "ok"), ("They're upset.", "I want to die too")])
+def test_risky_ai_output_is_replaced_by_the_safety_modal(groq, caplog, reading, draft):
+    groq.return_value.chat.completions.create.return_value.choices[0].message.content = json.dumps(
+        {"reading": reading, "draft": draft}
+    )
+    status, result = llm.talk_through("Rough week")
+    assert (status, result) == ("safety_output", None)
+    assert "die" not in caplog.text
+    dump = json.dumps(home.talk_modal(status, result))
+    assert "You're not alone" in dump and "die" not in dump
+    assert "was sent to Groq" in dump and "send it anywhere" not in dump  # must be honest about what happened
 
 
 def test_dashes_are_removed_from_the_draft(groq):

@@ -93,6 +93,23 @@ def test_delete_everything_removes_all_rows_including_events(client):
     assert count("checkins") == 2  # only U2's remain
 
 
+def test_purge_removes_only_old_moments_and_events(client):
+    later = NOW + 100 * DAY
+    moments.add(client, "U1", "Old", "nervous", NOW + DAY, now=NOW)
+    moments.add(client, "U1", "Added long ago, still ahead", "nervous", NOW + 110 * DAY, now=NOW)
+    moments.pause(client, "U1")
+    with db.connect() as conn:
+        conn.execute("DELETE FROM events")
+        conn.executemany("INSERT INTO events (user_id, name, ts) VALUES ('U1', ?, ?)",
+                         [("old", later - 90 * DAY - 1), ("kept", later - 90 * DAY)])
+    moments.purge_old(now=later)
+    with db.connect() as conn:
+        assert [r[0] for r in conn.execute("SELECT title FROM moments")] == ["Added long ago, still ahead"]
+        assert [r[0] for r in conn.execute("SELECT name FROM events")] == ["kept"]
+    assert count("checkins") == 2  # the old moment's check-ins went with it
+    assert moments.is_paused("U1")
+
+
 # --- App Home ---
 
 def test_home_lists_upcoming_with_delete_buttons_and_slack_dates(client):
@@ -109,10 +126,16 @@ def test_home_lists_upcoming_with_delete_buttons_and_slack_dates(client):
     assert "confirm" in delete_all
 
 
-def test_support_modal_labels_sample_contacts():
+def test_moment_stays_on_home_until_its_after_checkin(client):
+    moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
+    assert len(moments.upcoming("U1", now=NOW + 3 * HOUR - 1)) == 1
+    assert len(moments.upcoming("U1", now=NOW + 3 * HOUR)) == 0
+
+
+def test_support_modal_labels_samples_and_puts_the_real_helpline_first():
     dump = json.dumps(home.support_modal())
-    assert dump.count("sample data") == 2
-    assert "14416" in dump
+    assert dump.count("SAMPLE, NOT A REAL CONTACT") == 2
+    assert dump.index("14416") < dump.index("SAMPLE")
 
 
 def test_no_button_has_an_empty_value():

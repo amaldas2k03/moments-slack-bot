@@ -13,7 +13,7 @@ A good work friend at the office does three things: remembers the thing you were
 That led to four product rules:
 
 1. **You choose what it knows.** It never reads channels or DMs. It only sees what you hand it.
-2. **Rare and timely beats frequent.** One moment per 24 hours, two messages per moment, one-tap answers.
+2. **Rare and timely beats frequent.** No two active moments within 24 hours of each other, two messages per moment, one-tap answers.
 3. **Silence is an answer.** "Stop" stops. Two ignored check-ins pause it automatically.
 4. **Nobody else sees anything.** No manager view, no mood scores, no team reports.
 
@@ -21,13 +21,13 @@ That led to four product rules:
 
 | Feature | How it works |
 |---|---|
-| **Add a moment** (global shortcut, or the button on the Home tab) | Title, date and time, and a feeling (excited, nervous, unsure, dreading it). Rejects past times, times beyond Slack's 120-day scheduling limit, and moments within 24 hours of another. Schedules two DMs with `chat.scheduleMessage`: before and after (30 and 60 minutes by default, set in `.env`). |
+| **Add a moment** (global shortcut, or the button on the Home tab) | Title, date and time, and a feeling (excited, nervous, unsure, dreading it). Rejects past times, times beyond Slack's 120-day scheduling limit, and moments within 24 hours of another active one (finished or stopped moments don't count). Schedules two DMs with `chat.scheduleMessage`: before and after (30 and 60 minutes by default, set in `.env`). |
 | **Check-in replies** | Before: Thanks / Not now / Stop asking. After: Went well / It was okay / It was rough / Stop asking. Replies are prewritten and vary with the feeling. "It was rough" offers *Find support* once. |
 | **Auto-pause** | Hourly. If your last two "after" check-ins each went 24 hours with no tap, check-ins pause and you get one message saying so. |
 | **Talk this through** (message shortcut) | Safety check first, then a calm reading of the selected message and one draft reply from Groq. Nothing is saved or logged. |
-| **App Home** | Upcoming moments with delete buttons, pause/resume, Find support, "What I can and can't see", and Delete everything (with confirmation). |
-| **Find support** | Contacts from `support.json`: EAP and HR (clearly marked as sample data) and Tele-MANAS, India's national mental health helpline. |
-| **Safety** | Every typed or selected piece of text is checked before it is saved or sent to the AI. On a match, nothing is saved, the AI is not called, and a fixed message with human support options is shown. |
+| **App Home** | Upcoming moments with delete buttons (each stays until its "after" check-in is due), pause/resume, Find support, "What I can and can't see", and Delete everything (with confirmation). |
+| **Find support** | Contacts from `support.json`: Tele-MANAS, India's national mental health helpline, then EAP and HR placeholders (clearly marked as samples). |
+| **Safety** | Every typed or selected piece of text is checked before it is saved or sent to the AI. On a match, nothing is saved, the AI is not called, and a fixed message with human support options is shown. The AI's reply is checked the same way before it is shown. |
 
 ## Permissions
 
@@ -56,6 +56,7 @@ Things that need **no scope**: the App Home (`views.publish`, `app_home_opened`)
 - **Never stored or logged:** messages you run through *Talk this through*, the AI's output, and any text that matches the safety patterns. Logging stays at INFO because Bolt's DEBUG logging prints request payloads.
 - **Sent to a third party:** only the text of a message you choose with *Talk this through* goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
 - **Not recorded:** opening *Find support* is deliberately not logged as an event.
+- **Kept for 90 days:** an hourly job deletes moments (with their check-ins) 90 days after the moment, and usage events 90 days after they happened. Your user ID and pause setting stay until *Delete everything*, so a pause is never undone by the clean-up.
 - **Delete everything** cancels pending messages and removes all your rows, including events.
 - **Who sees it:** only you. There is no admin or manager view.
 
@@ -71,12 +72,12 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
 
 | File | Role |
 |---|---|
-| `app.py` | Connects each Slack event, shortcut and button to a function. Starts the hourly auto-pause thread. |
-| `moments.py` | Validation, scheduling, cancelling, answers, pause/resume, auto-pause and deletion. |
+| `app.py` | Connects each Slack event, shortcut and button to a function. Starts the hourly thread (auto-pause and 90-day clean-up). |
+| `moments.py` | Validation, scheduling, cancelling, answers, pause/resume, auto-pause, deletion and the 90-day clean-up. |
 | `messages.py` | All check-in and reply text, plus the buttons. |
 | `home.py` | Block Kit layouts for the Home tab and every modal. |
 | `safety.py` | Self-harm patterns, all in one file, with their limits documented at the top. |
-| `llm.py` | *Talk this through*: safety check, then Groq, with the message wrapped as untrusted data. |
+| `llm.py` | *Talk this through*: safety check, then Groq, with the message wrapped as untrusted data, then a safety check on the reply. |
 | `db.py` | Schema: `users`, `moments`, `checkins`, `events`. |
 | `metrics.sql` | The three product metrics. |
 | `eval/run_eval.py` | Runs 15 invented messages through *Talk this through* and writes `eval/results.md` for review by hand. |
@@ -126,13 +127,13 @@ sqlite3 moments.db < metrics.sql
 ## Testing
 
 The pytest suite covers:
-- scheduling, skipping the "before" message, the 120-day limit and the 24-hour rule
+- scheduling, skipping the "before" message, the 120-day limit and the 24-hour rule, including finished and stopped moments
 - cancelling, and undoing on failure
 - answers and stop
 - pause/resume, and auto-pause including the 24-hour boundary and resume
-- deleting a moment and deleting everything
+- deleting a moment, deleting everything and the 90-day clean-up
 - the App Home layout
-- the safety patterns, plus that every safety-matched message never reaches Groq
+- the safety patterns, plus that every safety-matched message never reaches Groq and risky AI output is never shown
 - prompt-tag stripping, error handling with no text in the logs
 - running the metric queries on known rows
 
@@ -145,9 +146,9 @@ The pytest suite covers:
 
 ## Limitations
 
-- **Keyword safety checks miss things:** indirect phrasing ("there's no way forward"), other languages, slang and typos. They can also flag harmless text, like "I want to die laughing". This is a safety net, not a classifier, and its patterns should be reviewed with clinicians before real use. The AI's output isn't safety-checked.
+- **Keyword safety checks miss things:** indirect phrasing ("there's no way forward"), other languages, slang and typos. They can also flag harmless text, like "I want to die laughing". This is a safety net, not a classifier, and its patterns should be reviewed with clinicians before real use. The AI's output goes through the same patterns, so it has the same gaps.
 - **"Delivered" is inferred** from send time and status, because the bot can't read DMs. A message Slack failed to deliver would still count, and a message cancelled less than about 5 minutes before sending is marked `cancelled` even though Slack still sends it.
-- **Deleting a moment deletes its check-ins,** so it drops out of the check-in metrics. Events stay until *Delete everything*.
+- **Deleting a moment deletes its check-ins,** so it drops out of the check-in metrics. Events stay for 90 days or until *Delete everything*.
 - **Workplace support contacts are sample data.** Replace them in `support.json`.
 - **Single process with SQLite and an in-process hourly thread.** That's fine for one workspace and a pilot. Multiple workspaces would need OAuth installation storage and a proper job runner.
 - **Auto-pause runs at most hourly,** and only while the bot is running.

@@ -110,6 +110,25 @@ def test_purge_removes_only_old_moments_and_events(client):
     assert moments.is_paused("U1")
 
 
+# --- welcome ---
+
+def test_welcome_is_sent_only_once(client):
+    moments.welcome(client, "U1")
+    moments.welcome(client, "U1")
+    client.chat_postMessage.assert_called_once()
+
+
+def test_welcome_keeps_a_pause_and_skips_people_with_a_moment(client):
+    moments.pause(client, "U1")
+    moments.welcome(client, "U1")
+    assert client.chat_postMessage.call_count == 1 and moments.is_paused("U1")
+    moments.add(client, "U2", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
+    moments.welcome(client, "U2")
+    moments.purge_old(now=NOW + 100 * DAY)
+    moments.welcome(client, "U2")  # still not new, even once their moments are cleaned up
+    assert client.chat_postMessage.call_count == 1
+
+
 # --- App Home ---
 
 def test_home_lists_upcoming_with_delete_buttons_and_slack_dates(client):

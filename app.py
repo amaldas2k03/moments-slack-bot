@@ -12,6 +12,7 @@ from slack_sdk.errors import SlackApiError
 import db
 import home
 import llm
+import messages
 import moments
 import safety
 
@@ -31,6 +32,25 @@ def publish_home(client, user_id):
 def on_home_opened(client, event):
     if event.get("tab") == "home":
         publish_home(client, event["user"])
+    elif event.get("tab") == "messages":
+        moments.welcome(client, event["user"])
+
+
+# --- /dost ---
+
+@app.command("/dost")
+def on_dost(ack, body, client):
+    typed = body.get("text", "").strip().lower()
+    if typed == "add":
+        return open_add_moment(ack, body, client)
+    if typed == "minute":
+        ack()
+        client.views_open(trigger_id=body["trigger_id"], view=home.minute_modal())
+    elif safety.is_risky(typed):  # someone may type to Dost as if it were a person
+        ack()
+        client.views_open(trigger_id=body["trigger_id"], view=home.safety_modal())
+    else:
+        ack(response_type="ephemeral", text=messages.HELP)
 
 
 # --- Add a moment ---
@@ -78,6 +98,9 @@ def on_checkin_button(ack, body, action, respond, client):
     blocks = [home.section(reply)]
     if choice == "rough":  # offered once, in this reply only
         blocks.append({"type": "actions", "elements": [home.button("Find support", "find_support")]})
+    if choice == "went_well":
+        blocks.append({"type": "actions", "elements": [
+            home.button("Got something else coming up?", "open_add_moment")]})
     # response_url edits the DM in place without needing any extra scope.
     respond(replace_original=True, text=reply, blocks=blocks)
 
@@ -117,13 +140,23 @@ def on_delete_everything(ack, body, client):
 @app.action("find_support")
 def on_find_support(ack, body, client):
     ack()  # deliberately not logged as an event: who looked for support is nobody's metric
-    client.views_open(trigger_id=body["trigger_id"], view=home.support_modal())
+    # From inside a modal, stack on top so closing it goes back.
+    in_modal = body.get("view", {}).get("type") == "modal"
+    show = client.views_push if in_modal else client.views_open
+    show(trigger_id=body["trigger_id"], view=home.support_modal())
 
 
 @app.action("privacy")
 def on_privacy(ack, body, client):
     ack()
     client.views_open(trigger_id=body["trigger_id"], view=home.privacy_modal())
+
+
+@app.action("tell_colleague")
+def on_tell_colleague(ack, body, client):
+    ack()
+    client.views_open(trigger_id=body["trigger_id"],
+                      view=home.tell_colleague_modal(body["team"]["id"], body["api_app_id"]))
 
 
 # --- Talk this through ---

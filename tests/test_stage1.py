@@ -14,6 +14,18 @@ def test_events_table_has_no_text_column():
     assert cols == {"id", "user_id", "name", "ts"}
 
 
+def test_init_adds_new_columns_to_an_existing_database(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "old.db"))
+    with db.connect() as conn:  # the users table as first deployed
+        conn.execute("CREATE TABLE users (user_id TEXT PRIMARY KEY, paused INTEGER NOT NULL DEFAULT 0,"
+                     " resumed_at INTEGER NOT NULL DEFAULT 0)")
+        conn.execute("INSERT INTO users VALUES ('U1', 1, 5)")
+    db.init()
+    db.init()  # safe to run on every start
+    with db.connect() as conn:
+        assert tuple(conn.execute("SELECT * FROM users").fetchone()) == ("U1", 1, 5, 0)
+
+
 def test_log_event():
     db.log_event("U1", "moment_added")
     with db.connect() as conn:
@@ -25,3 +37,4 @@ def test_home_view_says_hello():
     view = home.home_view("U1", [], paused=False)
     assert view["type"] == "home"
     assert "Hello <@U1>" in view["blocks"][0]["text"]["text"]
+    assert "I'm Dost" in view["blocks"][0]["text"]["text"]

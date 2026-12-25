@@ -6,7 +6,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     user_id TEXT PRIMARY KEY,
     paused INTEGER NOT NULL DEFAULT 0,
-    resumed_at INTEGER NOT NULL DEFAULT 0  -- auto-pause only looks at check-ins after this
+    resumed_at INTEGER NOT NULL DEFAULT 0, -- auto-pause only looks at check-ins after this
+    welcomed INTEGER NOT NULL DEFAULT 0    -- 1 once the welcome DM has been sent
 );
 
 CREATE TABLE IF NOT EXISTS moments (
@@ -51,6 +52,10 @@ def connect():
 def init():
     with connect() as conn:
         conn.executescript(SCHEMA)
+        # CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so add newer columns here.
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+        if "welcomed" not in columns:
+            conn.execute("ALTER TABLE users ADD COLUMN welcomed INTEGER NOT NULL DEFAULT 0")
 
 
 def log_event(user_id, name):

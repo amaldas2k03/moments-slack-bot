@@ -1,7 +1,17 @@
 display_information:
-  name: Moments
+  name: Dost
   description: A work friend who remembers what matters to you, checks in at the right moment, and can't read your workspace.
-  background_color: "#3b4a6b"
+  long_description: |
+    Dost means "friend" in Hindi. It's a small bot that does what a good friend at work does: remembers the thing you were nervous about, wishes you luck, and asks how it went.
+
+    *Add a moment.* Tell Dost about a presentation, an interview or a hard conversation, and how you feel about it. You get one short message before and one after, and you answer with a tap. Ignore it and it goes quiet.
+
+    *Talk this through.* When a message lands badly, pick it and get a calm second reading and a draft reply. Only that message is sent to an AI provider (Groq), and Dost doesn't save it. AI can be wrong, so treat it as a second opinion.
+
+    *What it can't do.* Dost can't read your channels or DMs, never posts to channels, and has no reports for managers. You can delete everything it knows about you at any time.
+
+    Dost is a bot, not a therapist or an emergency service.
+  background_color: "#7a3e2b"
 features:
   app_home:
     home_tab_enabled: true
@@ -9,18 +19,24 @@ features:
     # Check-ins arrive here, but people can't type to the bot: no free-text chat.
     messages_tab_read_only_enabled: true
   bot_user:
-    display_name: Moments
+    display_name: Dost
     # Without this the bot looks away even while running. The dot stays green if the bot is down, so don't use it to monitor.
     always_online: true
   shortcuts:
     - name: Add a moment
       type: global
       callback_id: add_moment
-      description: Tell Moments about something coming up
+      description: Prepare for a meeting, presentation, interview or tough conversation, and get a check-in before and after
     - name: Talk this through
       type: message
       callback_id: talk_through
-      description: Get a calm reading of a message and a draft reply
+      description: Understand a confusing or blunt message and draft a calm reply
+  slash_commands:
+    # No url: Socket Mode delivers commands over the same connection.
+    - command: /dost
+      description: Add a moment, take a minute to breathe, or get help
+      usage_hint: "add | minute | help"
+      should_escape: false
 oauth_config:
   scopes:
     bot:

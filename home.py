@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from messages import FEELINGS, escape, slack_time
+from messages import EXAMPLES, FEELINGS, WHERE_TO_FIND_ME, escape, slack_time
 
 SUPPORT = json.loads((Path(__file__).parent / "support.json").read_text(encoding="utf-8"))
 
@@ -76,7 +76,7 @@ def add_moment_modal(before_minutes, after_minutes):
 
 def home_view(user_id, upcoming, paused):
     blocks = [
-        section(f"Hello <@{user_id}> :wave: I'm Moments, a bot. Tell me about something coming up "
+        section(f"Hello <@{user_id}> :wave: I'm Dost, a bot. Tell me about something coming up "
                 "and I'll check in briefly before and after. I'm not a therapist, and nobody else sees this."),
         {"type": "actions", "elements": [button("Add a moment", "open_add_moment", style="primary")]},
         {"type": "divider"},
@@ -92,12 +92,20 @@ def home_view(user_id, upcoming, paused):
         })
     blocks += [
         {"type": "divider"},
+        {"type": "header", "text": text("How I work")},
+        section("1. You tell me about something coming up and how you feel about it.\n"
+                "2. I send you one short message before and one after.\n"
+                "3. You answer with one tap, or not at all. If you go quiet, so do I."),
+        section(f"*For example*\n{EXAMPLES}"),
+        section(f"*Where to find me*\n{WHERE_TO_FIND_ME}"),
+        {"type": "divider"},
         section("*Check-ins are paused.* I won't message you until you resume." if paused
                 else "*Check-ins are on.*"),
         {"type": "actions", "elements": [
             button("Resume check-ins", "resume") if paused else button("Pause check-ins", "pause"),
             button("Find support", "find_support"),
             button("What I can and can't see", "privacy"),
+            button("Tell a colleague", "tell_colleague"),
             button("Delete everything", "delete_everything", style="danger", confirm=confirm(
                 "Delete everything?",
                 "This cancels every pending check-in and permanently removes all your moments, answers "
@@ -127,6 +135,30 @@ def support_modal():
                       + support_blocks())
 
 
+def minute_modal():
+    # Fixed text, no AI. Opening it isn't logged.
+    return info_modal("Take a minute", [
+        section("*Breathe in a box*\n"
+                "1. Breathe in for 4 seconds\n2. Hold for 4\n3. Breathe out for 4\n4. Hold for 4\n"
+                "Four rounds take about a minute. If holding feels uncomfortable, skip it and just breathe slowly."),
+        {"type": "divider"},
+        section("*Or notice what's around you*\n"
+                "5 things you can see\n4 you can feel\n3 you can hear\n2 you can smell\n1 you can taste"),
+        {"type": "actions", "elements": [button("Find support", "find_support")]},
+        context("Nothing about this is saved."),
+    ])
+
+
+def tell_colleague_modal(team_id, app_id):
+    link = f"slack://app?team={team_id}&id={app_id}&tab=home"
+    message = ("I've been using Dost, a small Slack bot that checks in before and after things like "
+               f"presentations and tough meetings. It can't read our messages. Have a look: {link}")
+    return info_modal("Tell a colleague", [
+        section("Copy this and send it to anyone you like. I won't post it for you."),
+        section(f"```{escape(message)}```"),
+    ])
+
+
 def safety_modal(sent_to_ai=False):
     # Fixed text, never generated. Shown instead of saving the text, calling the AI or showing its output.
     privacy = ("I haven't saved this message. It was sent to Groq, an AI provider, before I showed you this."
@@ -146,11 +178,13 @@ def privacy_modal():
         section("*What I can see*\n"
                 "- The moments you add: title, time and how you feel about it\n"
                 "- Which check-in buttons you tap\n"
+                "- What Slack sends with every tap or command, such as your username and the channel "
+                "you're in. I don't use or save those\n"
                 "- A message you choose with *Talk this through*. It is sent to Groq, an AI provider, "
                 "to write a reply, and I never save it"),
         section("*What I can't see*\n"
                 "- Any channel, DM or message you haven't chosen to show me\n"
-                "- Your name, profile, email or timezone\n"
+                "- Your profile, email or timezone\n"
                 "- Reactions, files or who you talk to"),
         section("*Who sees your data*\nOnly you. There are no reports for managers or anyone else. "
                 "Moments and usage records are deleted after 90 days, and *Delete everything* on the "
@@ -158,14 +192,14 @@ def privacy_modal():
     ])
 
 
-AI_NOTICE = "The text of the message was sent to Groq, an AI provider, to write this. Moments doesn't save it."
+AI_NOTICE = "The text of the message was sent to Groq, an AI provider, to write this. Dost doesn't save it."
 
 
 def thinking_modal():
     return info_modal("Talk this through", [
         section(":hourglass_flowing_sand: Thinking..."),
         context("Unless it raises a safety concern, the message text is sent to Groq, an AI provider. "
-                "Moments never saves it."),
+                "Dost never saves it."),
     ])
 
 

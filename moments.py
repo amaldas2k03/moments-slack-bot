@@ -191,6 +191,20 @@ def resume(client, user_id, now=None):
             conn.execute("DELETE FROM checkins WHERE id = ?", (r["id"],))  # schedule() wrote a fresh row
 
 
+def welcome(client, user_id):
+    """Send the welcome DM once. Anyone who already has a moment has found their way, so they don't get one."""
+    with db.connect() as conn:
+        # Mark first, in one statement: two quick tab opens can't both send it.
+        first_time = conn.execute(
+            "INSERT INTO users (user_id, welcomed) VALUES (?, 1)"
+            " ON CONFLICT(user_id) DO UPDATE SET welcomed = 1 WHERE welcomed = 0",
+            (user_id,),
+        ).rowcount
+        has_moment = conn.execute("SELECT 1 FROM moments WHERE user_id = ?", (user_id,)).fetchone()
+    if first_time and not has_moment:
+        client.chat_postMessage(channel=user_id, text=messages.WELCOME)
+
+
 def upcoming(user_id, now=None):
     """Active moments, including one that has started but hasn't had its "after" check-in yet."""
     now = now or int(time.time())

@@ -62,6 +62,32 @@ AUTO_PAUSED = (
     "No problem at all. You can resume any time from my Home tab."
 )
 
+EXAMPLES = "• Presenting at the team review\n• An appraisal with my manager\n• First day on a new project"
+
+WHERE_TO_FIND_ME = (
+    "• *+* or :zap: shortcuts by the message box → *Add a moment*\n"
+    "• *⋮* on any message → *Talk this through*\n"
+    "• Type `/dost` in any channel or DM"
+)
+
+WELCOME = (
+    "Hi, I'm Dost, a bot. :wave: Tell me about something coming up at work and I'll check in briefly "
+    "before and after. Only you see these messages.\n\n"
+    f"*For example*\n{EXAMPLES}\n\n"
+    f"*Where to find me*\n{WHERE_TO_FIND_ME}\n\n"
+    "You can't type to me here, and that's on purpose: I only know what you choose to tell me. "
+    "I won't message you again unless you add a moment."
+)
+
+HELP = (
+    "*Here's what I can do*\n"
+    "• `/dost add` - tell me about something coming up\n"
+    "• `/dost minute` - take a minute to breathe\n"
+    "• `/dost help` - show this message\n"
+    "• *⋮* on any message → *Talk this through* - get a calm reading and a draft reply\n\n"
+    "Only you can see this."
+)
+
 
 def escape(text):
     # Slack treats &, < and > as control characters in message text.

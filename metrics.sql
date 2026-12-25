@@ -1,4 +1,4 @@
--- Moments metrics. Run with: sqlite3 moments.db < metrics.sql
+-- Dost metrics. Run with: sqlite3 moments.db < metrics.sql
 -- No query here reads message text: none is stored.
 --
 -- "Delivered" is inferred, because the bot can't read DMs (no im:history):

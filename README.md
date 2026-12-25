@@ -1,8 +1,8 @@
-# Moments
+# Dost
 
 **A work friend who remembers what matters to you, checks in at the right moment, and can't read your workspace.**
 
-Moments is a Slack bot. You tell it about something coming up (a presentation, a hard conversation, a first day) and how you feel about it. It sends one short message before and one after, and you answer with a single tap. When a message from someone lands badly, you can ask it for a calm second reading and a draft reply.
+Dost ("friend" in Hindi) is a Slack bot. You tell it about something coming up (a presentation, a hard conversation, a first day) and how you feel about it. It sends one short message before and one after, and you answer with a single tap. When a message from someone lands badly, you can ask it for a calm second reading and a draft reply.
 
 It is warm, brief and honest about being a bot. It is **not** a therapist, a productivity tracker or a reporting tool for managers.
 
@@ -21,11 +21,13 @@ That led to four product rules:
 
 | Feature | How it works |
 |---|---|
-| **Add a moment** (global shortcut, or the button on the Home tab) | Title, date and time, and a feeling (excited, nervous, unsure, dreading it). Rejects past times, times beyond Slack's 120-day scheduling limit, and moments within 24 hours of another active one (finished or stopped moments don't count). Schedules two DMs with `chat.scheduleMessage`: before and after (30 and 60 minutes by default, set in `.env`). |
-| **Check-in replies** | Before: Thanks / Not now / Stop asking. After: Went well / It was okay / It was rough / Stop asking. Replies are prewritten and vary with the feeling. "It was rough" offers *Find support* once. |
+| **Add a moment** (global shortcut, `/dost add`, or the button on the Home tab) | Title, date and time, and a feeling (excited, nervous, unsure, dreading it). Rejects past times, times beyond Slack's 120-day scheduling limit, and moments within 24 hours of another active one (finished or stopped moments don't count). Schedules two DMs with `chat.scheduleMessage`: before and after (30 and 60 minutes by default, set in `.env`). |
+| **Check-in replies** | Before: Thanks / Not now / Stop asking. After: Went well / It was okay / It was rough / Stop asking. Replies are prewritten and vary with the feeling. "It was rough" offers *Find support* once, and "Went well" offers to add another moment. No extra message is sent. |
 | **Auto-pause** | Hourly. If your last two "after" check-ins each went 24 hours with no tap, check-ins pause and you get one message saying so. |
 | **Talk this through** (message shortcut) | Safety check first, then a calm reading of the selected message and one draft reply from Groq. Nothing is saved or logged. |
-| **App Home** | Upcoming moments with delete buttons (each stays until its "after" check-in is due), pause/resume, Find support, "What I can and can't see", and Delete everything (with confirmation). |
+| **`/dost`** | `add` opens *Add a moment*, `minute` opens a one-minute breathing and grounding guide (fixed text, nothing saved), and anything else shows private help. |
+| **Welcome DM** | One short message the first time you open the Messages tab, unless you've already added a moment. |
+| **App Home** | Upcoming moments with delete buttons (each stays until its "after" check-in is due), how it works and where to find things, pause/resume, *Tell a colleague* (text to copy and send yourself; the bot never posts it), Find support, "What I can and can't see", and Delete everything (with confirmation). |
 | **Find support** | Contacts from `support.json`: Tele-MANAS, India's national mental health helpline, then EAP and HR placeholders (clearly marked as samples). |
 | **Safety** | Every typed or selected piece of text is checked before it is saved or sent to the AI. On a match, nothing is saved, the AI is not called, and a fixed message with human support options is shown. The AI's reply is checked the same way before it is shown. |
 
@@ -35,11 +37,11 @@ That led to four product rules:
 
 | Token | Scope | Why it's needed |
 |---|---|---|
-| Bot | `chat:write` | Schedule, cancel and send check-in DMs (`chat.scheduleMessage`, `chat.deleteScheduledMessage`, `chat.postMessage`). Sending to a user ID lands in the app's own DM, so `im:write` isn't needed. |
-| Bot | `commands` | The two shortcuts: *Add a moment* (global) and *Talk this through* (message). |
+| Bot | `chat:write` | Schedule, cancel and send check-in DMs (`chat.scheduleMessage`, `chat.deleteScheduledMessage`) and the welcome and auto-pause DMs (`chat.postMessage`). Sending to a user ID lands in the app's own DM, so `im:write` isn't needed. |
+| Bot | `commands` | The two shortcuts, *Add a moment* (global) and *Talk this through* (message), and the `/dost` slash command. |
 | App-level | `connections:write` | Socket Mode: the bot connects out to Slack, so it needs no public URL. |
 
-Things that need **no scope**: the App Home (`views.publish`, `app_home_opened`), modals (`views.open`, `views.update`), and editing a check-in after a tap (the interaction's `response_url`).
+Things that need **no scope**: the App Home (`views.publish`, `app_home_opened`), modals (`views.open`, `views.push`, `views.update`), the private `/dost help` reply (sent in the command's own response), and editing a check-in after a tap (the interaction's `response_url`).
 
 ### Scopes deliberately not requested
 
@@ -52,12 +54,13 @@ Things that need **no scope**: the App Home (`views.publish`, `app_home_opened`)
 
 ## Privacy
 
-- **Stored:** your Slack user ID, moment titles, times and feelings, which button you tapped (a code like `went_well`, never free text), whether you paused, and usage events (user ID, event name, timestamp).
+- **Stored:** your Slack user ID, moment titles, times and feelings, which button you tapped (a code like `went_well`, never free text), whether you paused, whether you've been welcomed, and usage events (user ID, event name, timestamp).
 - **Never stored or logged:** messages you run through *Talk this through*, the AI's output, and any text that matches the safety patterns. Logging stays at INFO because Bolt's DEBUG logging prints request payloads.
 - **Sent to a third party:** only the text of a message you choose with *Talk this through* goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
-- **Not recorded:** opening *Find support* is deliberately not logged as an event.
-- **Kept for 90 days:** an hourly job deletes moments (with their check-ins) 90 days after the moment, and usage events 90 days after they happened. Your user ID and pause setting stay until *Delete everything*, so a pause is never undone by the clean-up.
-- **Delete everything** cancels pending messages and removes all your rows, including events.
+- **Received but not used:** Slack includes your username and the channel you're in with each shortcut, tap or command. The bot doesn't use, store or log them, or anything you type after `/dost`.
+- **Not recorded:** opening *Find support* or `/dost minute` is deliberately not logged as an event.
+- **Kept for 90 days:** an hourly job deletes moments (with their check-ins) 90 days after the moment, and usage events 90 days after they happened. Your user ID, pause setting and welcome flag stay until *Delete everything*, so a pause is never undone by the clean-up.
+- **Delete everything** cancels pending messages and removes all your rows, including events. That includes the welcome flag, so opening the Messages tab later sends the welcome again.
 - **Who sees it:** only you. There is no admin or manager view.
 
 ## Architecture
@@ -72,13 +75,13 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
 
 | File | Role |
 |---|---|
-| `app.py` | Connects each Slack event, shortcut and button to a function. Starts the hourly thread (auto-pause and 90-day clean-up). |
-| `moments.py` | Validation, scheduling, cancelling, answers, pause/resume, auto-pause, deletion and the 90-day clean-up. |
-| `messages.py` | All check-in and reply text, plus the buttons. |
+| `app.py` | Connects each Slack event, shortcut, command and button to a function. Starts the hourly thread (auto-pause and 90-day clean-up). |
+| `moments.py` | Validation, scheduling, cancelling, answers, pause/resume, auto-pause, the welcome DM, deletion and the 90-day clean-up. |
+| `messages.py` | All check-in, reply, welcome and help text, plus the check-in buttons. |
 | `home.py` | Block Kit layouts for the Home tab and every modal. |
 | `safety.py` | Self-harm patterns, all in one file, with their limits documented at the top. |
 | `llm.py` | *Talk this through*: safety check, then Groq, with the message wrapped as untrusted data, then a safety check on the reply. |
-| `db.py` | Schema: `users`, `moments`, `checkins`, `events`. |
+| `db.py` | Schema (`users`, `moments`, `checkins`, `events`) and a small migration that adds new columns to an existing database. |
 | `metrics.sql` | The three product metrics. |
 | `eval/run_eval.py` | Runs 15 invented messages through *Talk this through* and writes `eval/results.md` for review by hand. |
 
@@ -132,7 +135,8 @@ The pytest suite covers:
 - answers and stop
 - pause/resume, and auto-pause including the 24-hour boundary and resume
 - deleting a moment, deleting everything and the 90-day clean-up
-- the App Home layout
+- the App Home layout, the one-time welcome and the database migration
+- the `/dost` command, the follow-up buttons and *Tell a colleague*
 - the safety patterns, plus that every safety-matched message never reaches Groq and risky AI output is never shown
 - prompt-tag stripping, error handling with no text in the logs
 - running the metric queries on known rows

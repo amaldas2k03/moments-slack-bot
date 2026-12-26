@@ -77,8 +77,24 @@ def test_risky_ai_output_is_replaced_by_the_safety_modal(groq, caplog, reading, 
     assert (status, result) == ("safety_output", None)
     assert "die" not in caplog.text
     dump = json.dumps(home.talk_modal(status, result))
-    assert "You're not alone" in dump and "die" not in dump
+    assert "Someone may need help" in dump and "die" not in dump
     assert "was sent to Groq" in dump and "send it anywhere" not in dump  # must be honest about what happened
+
+
+@pytest.mark.parametrize("status", ["safety", "safety_output"])
+def test_safety_message_speaks_to_the_right_person(status):
+    picked = home.talk_modal(status, None)  # Talk this through: usually a colleague's message
+    own = home.talk_modal(status, None, own_draft=True)
+    assert "Reach out to them" in json.dumps(picked) and "you might be going through" not in json.dumps(picked)
+    assert "you might be going through" in json.dumps(own) and "Reach out to them" not in json.dumps(own)
+    assert "14416" in json.dumps(picked) and "14416" in json.dumps(own)
+    assert max(len(view["title"]["text"]) for view in (picked, own)) <= 24  # Slack's limit
+
+
+@pytest.mark.parametrize("own_draft", [True, False])
+def test_every_ai_result_offers_support(own_draft):
+    dump = json.dumps(home.talk_modal("ok", {"reading": "r", "draft": "d"}, own_draft))
+    assert '"action_id": "find_support"' in dump
 
 
 def test_dashes_are_removed_from_the_draft(groq):

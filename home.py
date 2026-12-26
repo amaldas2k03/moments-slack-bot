@@ -235,14 +235,23 @@ def tell_colleague_modal(team_id, app_id):
     ])
 
 
-def safety_modal(sent_to_ai=False):
+def safety_modal(sent_to_ai=False, someone_else=False):
+    """someone_else: the text is a message the person picked, so they may not be the one who needs help."""
     # Fixed text, never generated. Shown instead of saving the text, calling the AI or showing its output.
     privacy = ("I haven't saved this message. It was sent to Groq, an AI provider, before I showed you this."
-               if sent_to_ai else "I didn't save what you wrote or send it anywhere.")
-    return info_modal("You're not alone", [
-        section("It sounds like you might be going through something really painful. I'm only a bot, "
-                "so I'm not the right help for this, but you deserve support from a person, "
-                "right now if you can."),
+               if sent_to_ai else "I didn't save this text or send it anywhere.")
+    title = "You're not alone"
+    words = ("It sounds like you might be going through something really painful. I'm only a bot, "
+             "so I'm not the right help for this, but you deserve support from a person, "
+             "right now if you can.")
+    if someone_else:
+        title = "Someone may need help"
+        words = ("This message sounds like someone may be in real pain. I'm only a bot, so I'm not the right help "
+                 "for this, but a person can be. Reach out to them now if you can: ask how they are, listen, and share "
+                 "the contacts below. You don't have to handle it alone.\n\n"
+                 "If these are your own words, this support is for you too.")
+    return info_modal(title, [
+        section(words),
         {"type": "divider"},
         *support_blocks(),
         context(privacy),
@@ -295,7 +304,7 @@ def thinking_modal(title="Talk this through"):
 
 def talk_modal(status, result, own_draft=False):
     if status in ("safety", "safety_output"):
-        return safety_modal(sent_to_ai=status == "safety_output")
+        return safety_modal(sent_to_ai=status == "safety_output", someone_else=not own_draft)
     if status == "empty":
         blocks = [section("There's no text in that message for me to read. It might be only an image or a file.")]
     elif status == "error":
@@ -307,6 +316,8 @@ def talk_modal(status, result, own_draft=False):
             {"type": "section", "text": text(result["reading"])},
             section("*A kinder version*" if own_draft else "*You could say*"),
             {"type": "section", "text": text(result["draft"])},
+            # Always offered, because the safety check can miss things.
+            {"type": "actions", "elements": [button("Find support", "find_support")]},
             context("This is an AI suggestion and may be wrong. Change it so it sounds like you."),
             context(AI_NOTICE),
         ]

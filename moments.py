@@ -16,37 +16,62 @@ ACTIVE = "EXISTS (SELECT 1 FROM checkins c WHERE c.moment_id = moments.id AND c.
 STOPPED = "EXISTS (SELECT 1 FROM checkins c WHERE c.moment_id = moments.id AND c.answer = 'stop')"
 
 
-def offsets():
-    """Seconds before and after a moment to check in. Read on each call so .env changes and tests apply."""
-    return int(os.environ.get("BEFORE_MINUTES", 30)) * 60, int(os.environ.get("AFTER_MINUTES", 60)) * 60
+def default_minutes():
+    """(before, after) for anyone who hasn't chosen. Read on each call so .env changes and tests apply."""
+    return int(os.environ.get("BEFORE_MINUTES", 30)), int(os.environ.get("AFTER_MINUTES", 60))
 
 
-def validate(user_id, at, now=None):
-    """Return an error message for the modal, or None if the time is fine."""
+def settings(user_id):
+    """The (before, after) minutes this person chose. None means they use the default."""
+    with db.connect() as conn:
+        row = conn.execute("SELECT before_minutes, after_minutes FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    return tuple(row) if row else (None, None)
+
+
+def save_settings(user_id, before, after):
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO users (user_id, before_minutes, after_minutes) VALUES (?, ?, ?) ON CONFLICT(user_id)"
+            " DO UPDATE SET before_minutes = excluded.before_minutes, after_minutes = excluded.after_minutes",
+            (user_id, before, after),
+        )
+
+
+def usual_minutes(user_id):
+    return tuple(chosen or default for chosen, default in zip(settings(user_id), default_minutes()))
+
+
+def validate(user_id, at, now=None, ignore_id=None):
+    """Return an error message for the modal, or None if the time is fine. ignore_id: the moment being edited."""
     now = now or int(time.time())
-    _, after = offsets()
+    after = usual_minutes(user_id)[1] * 60
     if at <= now:
         return "That time has already passed."
     if at + after > now + MAX_AHEAD:
         return "That's too far ahead for Slack to schedule a check-in. Try something within about 4 months."
     with db.connect() as conn:
         clash = conn.execute(
-            f"SELECT 1 FROM moments WHERE user_id = ? AND ABS(at - ?) < ? AND {ACTIVE} AND NOT {STOPPED}",
-            (user_id, at, DAY, now),
+            f"SELECT 1 FROM moments WHERE user_id = ? AND ABS(at - ?) < ? AND {ACTIVE} AND NOT {STOPPED}"
+            " AND id IS NOT ?",
+            (user_id, at, DAY, now, ignore_id),
         ).fetchone()
     if clash:
         return "You already have a moment within 24 hours of this one. One at a time keeps check-ins meaningful."
     return None
 
 
-def add(client, user_id, title, feeling, at, now=None):
-    """Save the moment and schedule its check-ins. Undo everything if Slack refuses."""
+def add(client, user_id, title, feeling, at, now=None, before_minutes=None, replaces=None):
+    """Save the moment and schedule its check-ins. Undo everything if Slack refuses.
+
+    To edit, pass the old moment's id as replaces: it is only deleted once the new one is fully scheduled.
+    """
     now = now or int(time.time())
-    before, after = offsets()
+    usual_before, usual_after = usual_minutes(user_id)
+    before, after = (before_minutes or usual_before) * 60, usual_after * 60
     with db.connect() as conn:
         moment_id = conn.execute(
-            "INSERT INTO moments (user_id, title, feeling, at, created_at) VALUES (?, ?, ?, ?, ?)",
-            (user_id, title, feeling, at, now),
+            "INSERT INTO moments (user_id, title, feeling, at, created_at, before_minutes) VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, title, feeling, at, now, before_minutes),
         ).lastrowid
     paused = is_paused(user_id)
     try:
@@ -66,7 +91,10 @@ def add(client, user_id, title, feeling, at, now=None):
         with db.connect() as conn:
             conn.execute("DELETE FROM moments WHERE id = ?", (moment_id,))
         raise
-    db.log_event(user_id, "moment_added")
+    if replaces:
+        delete_moment(client, user_id, replaces)
+    else:
+        db.log_event(user_id, "moment_added")
     return moment_id
 
 
@@ -74,7 +102,7 @@ def schedule(client, user_id, moment_id, kind, post_at, title, feeling, at):
     # Posting to a user ID lands in the app's own DM, which needs only chat:write (no im:write).
     text = messages.checkin_text(kind, feeling, title, at)
     resp = client.chat_scheduleMessage(
-        channel=user_id, post_at=post_at, text=text, blocks=messages.checkin_blocks(moment_id, kind, text)
+        channel=user_id, post_at=post_at, text=text, blocks=messages.checkin_blocks(moment_id, kind, feeling, text)
     )
     with db.connect() as conn:
         conn.execute(
@@ -112,7 +140,7 @@ def answer(client, user_id, value, choice, now=None):
             (int(moment_id), kind),
         ).fetchone()
     if row is None or row["user_id"] != user_id or choice not in messages.REPLIES:
-        return "This moment has been deleted."
+        return "This moment has been changed or deleted."
     if row["status"] == "scheduled":  # first tap counts; later taps just re-show the reply
         with db.connect() as conn:
             conn.execute(
@@ -210,16 +238,43 @@ def upcoming(user_id, now=None):
     now = now or int(time.time())
     with db.connect() as conn:
         return conn.execute(
-            f"SELECT id, title, feeling, at FROM moments WHERE user_id = ? AND {ACTIVE} ORDER BY at", (user_id, now)
+            f"SELECT id, title, feeling, at, {STOPPED} AS stopped FROM moments"
+            f" WHERE user_id = ? AND {ACTIVE} ORDER BY at",
+            (user_id, now),
+        ).fetchall()
+
+
+def get(user_id, moment_id):
+    with db.connect() as conn:
+        return conn.execute("SELECT * FROM moments WHERE id = ? AND user_id = ?", (moment_id, user_id)).fetchone()
+
+
+def past(user_id, now=None):
+    """The last 5 finished moments, with what happened to each "after" check-in."""
+    now = now or int(time.time())
+    with db.connect() as conn:
+        return conn.execute(
+            f"SELECT title, at, status, answer, {STOPPED} AS stopped FROM moments"
+            " JOIN checkins ON checkins.moment_id = moments.id AND kind = 'after'"
+            " WHERE user_id = ? AND post_at <= ? ORDER BY at DESC LIMIT 5",
+            (user_id, now),
+        ).fetchall()
+
+
+def looking_back(user_id):
+    """Per feeling: how many moments got an answer, and how many went okay or well. One alone isn't a pattern."""
+    with db.connect() as conn:
+        return conn.execute(
+            "SELECT feeling, COUNT(*) AS total, SUM(answer IN ('went_well', 'okay')) AS good FROM moments"
+            " JOIN checkins ON checkins.moment_id = moments.id AND kind = 'after'"
+            " WHERE user_id = ? AND answer IN ('went_well', 'okay', 'rough')"
+            " GROUP BY feeling HAVING total >= 2 ORDER BY total DESC",
+            (user_id,),
         ).fetchall()
 
 
 def delete_moment(client, user_id, moment_id):
-    with db.connect() as conn:
-        owned = conn.execute(
-            "SELECT 1 FROM moments WHERE id = ? AND user_id = ?", (moment_id, user_id)
-        ).fetchone()
-    if not owned:
+    if not get(user_id, moment_id):
         return
     cancel_pending(client, moment_id)
     with db.connect() as conn:

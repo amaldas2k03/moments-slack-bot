@@ -20,10 +20,14 @@ def test_init_adds_new_columns_to_an_existing_database(tmp_path, monkeypatch):
         conn.execute("CREATE TABLE users (user_id TEXT PRIMARY KEY, paused INTEGER NOT NULL DEFAULT 0,"
                      " resumed_at INTEGER NOT NULL DEFAULT 0)")
         conn.execute("INSERT INTO users VALUES ('U1', 1, 5)")
+        conn.execute("CREATE TABLE moments (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL,"
+                     " feeling TEXT NOT NULL, at INTEGER NOT NULL, created_at INTEGER NOT NULL)")
+        conn.execute("INSERT INTO moments VALUES (1, 'U1', 'Demo', 'nervous', 10, 5)")
     db.init()
     db.init()  # safe to run on every start
     with db.connect() as conn:
-        assert tuple(conn.execute("SELECT * FROM users").fetchone()) == ("U1", 1, 5, 0)
+        assert tuple(conn.execute("SELECT * FROM users").fetchone()) == ("U1", 1, 5, 0, None, None)
+        assert tuple(conn.execute("SELECT * FROM moments").fetchone()) == (1, "U1", "Demo", "nervous", 10, 5, None)
 
 
 def test_log_event():

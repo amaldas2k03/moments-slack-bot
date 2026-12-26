@@ -24,7 +24,8 @@ app = App(token=os.environ["SLACK_BOT_TOKEN"])
 
 
 def publish_home(client, user_id):
-    view = home.home_view(user_id, moments.upcoming(user_id), moments.is_paused(user_id))
+    view = home.home_view(user_id, moments.upcoming(user_id), moments.is_paused(user_id),
+                          moments.past(user_id), moments.looking_back(user_id))
     client.views_publish(user_id=user_id, view=view)
 
 
@@ -39,49 +40,85 @@ def on_home_opened(client, event):
 # --- /dost ---
 
 @app.command("/dost")
-def on_dost(ack, body, client):
+def on_dost(ack, body, client, context):
     typed = body.get("text", "").strip().lower()
     if typed == "add":
-        return open_add_moment(ack, body, client)
+        return open_add_moment(ack, body, client, context)
     if typed == "minute":
-        ack()
-        client.views_open(trigger_id=body["trigger_id"], view=home.minute_modal())
-    elif safety.is_risky(typed):  # someone may type to Dost as if it were a person
+        return open_minute(ack, body, client)
+    if safety.is_risky(typed):  # someone may type to Dost as if it were a person
         ack()
         client.views_open(trigger_id=body["trigger_id"], view=home.safety_modal())
     else:
         ack(response_type="ephemeral", text=messages.HELP)
 
 
-# --- Add a moment ---
+# --- I need a minute ---
+
+@app.shortcut("need_a_minute")
+@app.action("breathe")  # the button on "before" check-ins
+def open_minute(ack, body, client):
+    ack()  # not logged, same as Find support
+    client.views_open(trigger_id=body["trigger_id"], view=home.minute_modal())
+
+
+# --- Add or edit a moment ---
 
 @app.shortcut("add_moment")
 @app.action("open_add_moment")
-def open_add_moment(ack, body, client):
+def open_add_moment(ack, body, client, context):
     ack()
-    before, after = moments.offsets()
-    client.views_open(trigger_id=body["trigger_id"], view=home.add_moment_modal(before // 60, after // 60))
+    # context.user_id because commands and buttons put the user in different places in body.
+    view = home.add_moment_modal(*moments.usual_minutes(context.user_id))
+    client.views_open(trigger_id=body["trigger_id"], view=view)
+
+
+@app.action("edit_moment")
+def on_edit_moment(ack, body, action, client):
+    ack()
+    user_id = body["user"]["id"]
+    moment = moments.get(user_id, int(action["value"]))
+    if moment is None:  # deleted since this Home tab was drawn
+        return publish_home(client, user_id)
+    client.views_open(trigger_id=body["trigger_id"],
+                      view=home.add_moment_modal(*moments.usual_minutes(user_id), moment))
+
+
+@app.action("pick_template")
+def on_pick_template(ack, body, action, client):
+    ack()
+    view = home.with_title(body["view"], action["selected_option"]["value"])
+    client.views_update(view_id=body["view"]["id"], view=view)
+
+
+def minutes(values, block_id):
+    """A timing choice as a number, or None for "My usual" and "Default"."""
+    chosen = values[block_id]["value"]["selected_option"]["value"]
+    return int(chosen) if chosen.isdigit() else None
 
 
 @app.view("add_moment")
 def submit_moment(ack, body, view, client):
     # Slack waits 3s for ack. We validate and schedule first so we can show errors inside the modal;
-    # both are a local query plus two quick API calls.
+    # that is a local query plus two quick API calls, or up to four when editing.
     user_id = body["user"]["id"]
     values = view["state"]["values"]
-    title = values["title"]["value"]["value"].strip()
+    title_block = next(block_id for block_id in values if block_id.startswith("title"))
+    title = values[title_block]["value"]["value"].strip()
     at = values["when"]["value"]["selected_date_time"]
     feeling = values["feeling"]["value"]["selected_option"]["value"]
+    before = minutes(values, "before")
+    editing = int(view["private_metadata"] or 0) or None
 
     if not title:
-        return ack(response_action="errors", errors={"title": "Give it a short name."})
+        return ack(response_action="errors", errors={title_block: "Give it a short name."})
     if safety.is_risky(title):
         return ack(response_action="update", view=home.safety_modal())  # nothing is saved
-    error = moments.validate(user_id, at)
+    error = moments.validate(user_id, at, ignore_id=editing)
     if error:
         return ack(response_action="errors", errors={"when": error})
     try:
-        moments.add(client, user_id, title, feeling, at)
+        moments.add(client, user_id, title, feeling, at, before_minutes=before, replaces=editing)
     except SlackApiError:
         return ack(response_action="errors", errors={"when": "Slack couldn't schedule that. Please try again."})
     ack()
@@ -112,6 +149,20 @@ def on_delete_moment(ack, body, action, client):
     ack()
     moments.delete_moment(client, body["user"]["id"], int(action["value"]))
     publish_home(client, body["user"]["id"])
+
+
+@app.action("settings")
+def on_settings(ack, body, client):
+    ack()
+    view = home.settings_modal(moments.settings(body["user"]["id"]), moments.default_minutes())
+    client.views_open(trigger_id=body["trigger_id"], view=view)
+
+
+@app.view("settings")
+def submit_settings(ack, body, view):
+    values = view["state"]["values"]
+    moments.save_settings(body["user"]["id"], minutes(values, "before"), minutes(values, "after"))
+    ack()
 
 
 @app.action("pause")
@@ -168,6 +219,26 @@ def on_talk_through(ack, shortcut, client):
     opened = client.views_open(trigger_id=shortcut["trigger_id"], view=home.thinking_modal())
     status, result = llm.talk_through(shortcut["message"].get("text", ""))
     client.views_update(view_id=opened["view"]["id"], view=home.talk_modal(status, result))
+
+
+# --- How might this land? ---
+
+@app.shortcut("check_draft")
+def open_check_draft(ack, body, client):
+    ack()
+    client.views_open(trigger_id=body["trigger_id"], view=home.draft_modal())
+
+
+@app.view("check_draft")
+def submit_check_draft(ack, view, client):
+    draft = view["state"]["values"]["draft"]["value"]["value"].strip()
+    if not draft:
+        return ack(response_action="errors", errors={"draft": "Paste a message first."})
+    if safety.is_risky(draft):
+        return ack(response_action="update", view=home.safety_modal())
+    ack(response_action="update", view=home.thinking_modal("How might this land?"))
+    status, result = llm.talk_through(draft, llm.DRAFT_PROMPT)
+    client.views_update(view_id=view["id"], view=home.talk_modal(status, result, own_draft=True))
 
 
 def hourly_jobs():

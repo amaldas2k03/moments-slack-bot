@@ -27,6 +27,14 @@ features:
       type: global
       callback_id: add_moment
       description: Prepare for a meeting, presentation, interview or tough conversation, and get a check-in before and after
+    - name: I need a minute
+      type: global
+      callback_id: need_a_minute
+      description: Breathe, calm down and reset with a one-minute guide
+    - name: How might this land?
+      type: global
+      callback_id: check_draft
+      description: Check the tone of a message before you send it, and get a kinder version
     - name: Talk this through
       type: message
       callback_id: talk_through

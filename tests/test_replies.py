@@ -33,8 +33,17 @@ def test_buttons_are_attached_to_scheduled_messages(client):
     moment_id = moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
     blocks = client.chat_scheduleMessage.call_args_list[0].kwargs["blocks"]
     buttons = blocks[1]["elements"]
-    assert [b["action_id"] for b in buttons] == ["checkin:thanks", "checkin:not_now", "checkin:stop"]
-    assert buttons[0]["value"] == f"{moment_id}:before"
+    assert [b["action_id"] for b in buttons] == ["breathe", "checkin:thanks", "checkin:not_now", "checkin:stop"]
+    assert buttons[1]["value"] == f"{moment_id}:before"
+
+
+@pytest.mark.parametrize("kind, feeling, offered", [
+    ("before", "nervous", True), ("before", "dreading", True), ("before", "excited", False),
+    ("before", "unsure", False), ("after", "nervous", False),
+])
+def test_breathe_first_is_only_offered_before_hard_moments(kind, feeling, offered):
+    buttons = messages.checkin_blocks(1, kind, feeling, "text")[1]["elements"]
+    assert ("breathe" in [b["action_id"] for b in buttons]) == offered
 
 
 def test_answer_is_recorded_once_and_reply_varies_by_feeling(client):

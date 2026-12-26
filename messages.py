@@ -66,6 +66,7 @@ EXAMPLES = "• Presenting at the team review\n• An appraisal with my manager\
 
 WHERE_TO_FIND_ME = (
     "• *+* or :zap: shortcuts by the message box → *Add a moment*\n"
+    "• The same menu → *How might this land?* or *I need a minute*\n"
     "• *⋮* on any message → *Talk this through*\n"
     "• Type `/dost` in any channel or DM"
 )
@@ -84,7 +85,8 @@ HELP = (
     "• `/dost add` - tell me about something coming up\n"
     "• `/dost minute` - take a minute to breathe\n"
     "• `/dost help` - show this message\n"
-    "• *⋮* on any message → *Talk this through* - get a calm reading and a draft reply\n\n"
+    "• *⋮* on any message → *Talk this through* - get a calm reading and a draft reply\n"
+    "• *+* → *How might this land?* - check your own draft before you send it\n\n"
     "Only you can see this."
 )
 
@@ -104,12 +106,15 @@ def checkin_text(kind, feeling, title, at):
     return template.format(title=escape(title), when=slack_time(at))
 
 
-def checkin_blocks(moment_id, kind, text):
+def checkin_blocks(moment_id, kind, feeling, text):
+    breathe = []
+    if kind == "before" and feeling in ("nervous", "dreading"):
+        breathe = [{"type": "button", "text": {"type": "plain_text", "text": "Breathe first"}, "action_id": "breathe"}]
     return [
         {"type": "section", "text": {"type": "mrkdwn", "text": text}},
         {
             "type": "actions",
-            "elements": [
+            "elements": breathe + [
                 # value says which check-in this is; action_id says which answer
                 {"type": "button", "text": {"type": "plain_text", "text": label},
                  "action_id": f"checkin:{answer}", "value": f"{moment_id}:{kind}"}

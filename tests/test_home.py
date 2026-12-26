@@ -151,6 +151,52 @@ def test_moment_stays_on_home_until_its_after_checkin(client):
     assert len(moments.upcoming("U1", now=NOW + 3 * HOUR)) == 0
 
 
+def test_stopped_moments_cannot_be_edited(client):
+    moment_id = moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
+    assert "edit_moment" in json.dumps(home.home_view("U1", moments.upcoming("U1", now=NOW), paused=False))
+    moments.answer(client, "U1", f"{moment_id}:before", "stop")
+    dump = json.dumps(home.home_view("U1", moments.upcoming("U1", now=NOW), paused=False))
+    assert "edit_moment" not in dump and "Check-ins stopped" in dump
+
+
+def test_home_stays_within_slacks_100_blocks():
+    many = [{"id": i, "title": "Demo", "feeling": "nervous", "at": NOW, "stopped": 0} for i in range(1, 121)]
+    view = home.home_view("U1", many, paused=False)
+    assert len(view["blocks"]) < 100 and "And 100 more" in json.dumps(view)
+
+
+def test_past_moments_show_the_last_five_and_how_they_went(client):
+    answers = ["okay", "went_well", "rough", "stop", None, None]
+    for i, choice in enumerate(answers):
+        moment_id = moments.add(client, "U1", f"M{i}", "nervous", NOW + (i + 1) * DAY, now=NOW)
+        if choice:
+            moments.answer(client, "U1", f"{moment_id}:after", choice)
+    moments.add(client, "U2", "Someone else's", "nervous", NOW + DAY, now=NOW)
+    past = moments.past("U1", now=NOW + 7 * DAY)
+    assert [(m["title"], home.outcome(m)) for m in past] == [
+        ("M5", "No answer"), ("M4", "No answer"), ("M3", "You asked me to stop"),
+        ("M2", "It was rough"), ("M1", "Went well"),
+    ]
+
+
+def test_looking_back_counts_only_answers_and_needs_two(client):
+    def finished(user_id, feeling, day, choice):
+        moment_id = moments.add(client, user_id, "M", feeling, NOW + day * DAY, now=NOW)
+        if choice:
+            moments.answer(client, user_id, f"{moment_id}:after", choice)
+    for day, (feeling, choice) in enumerate([
+        ("nervous", "went_well"), ("nervous", "okay"), ("nervous", "rough"), ("nervous", None), ("nervous", "stop"),
+        ("dreading", "rough"), ("dreading", "rough"), ("excited", "went_well"),
+    ], 1):
+        finished("U1", feeling, day, choice)
+    finished("U2", "nervous", 1, "rough")
+    assert [home.looking_back_line(r) for r in moments.looking_back("U1")] == [
+        "Of 3 things you were nervous about, 2 went okay or well.",
+        "2 things you were dreading were rough, and you got through all of them.",
+    ]
+    assert moments.looking_back("U2") == []
+
+
 def test_support_modal_labels_samples_and_puts_the_real_helpline_first():
     dump = json.dumps(home.support_modal())
     assert dump.count("SAMPLE, NOT A REAL CONTACT") == 2
@@ -159,7 +205,7 @@ def test_support_modal_labels_samples_and_puts_the_real_helpline_first():
 
 def test_no_button_has_an_empty_value():
     # Slack rejects the whole view if any button has value "".
-    view = home.home_view("U1", [{"id": 1, "title": "Demo", "feeling": "nervous", "at": NOW}], paused=False)
+    view = home.home_view("U1", [{"id": 1, "title": "Demo", "feeling": "nervous", "at": NOW, "stopped": 0}], paused=False)
     buttons = [e for b in view["blocks"] for e in b.get("elements", []) + [b.get("accessory") or {}]
                if e.get("type") == "button"]
     assert buttons and all(b.get("value", "x") != "" for b in buttons)

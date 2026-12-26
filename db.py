@@ -7,7 +7,9 @@ CREATE TABLE IF NOT EXISTS users (
     user_id TEXT PRIMARY KEY,
     paused INTEGER NOT NULL DEFAULT 0,
     resumed_at INTEGER NOT NULL DEFAULT 0, -- auto-pause only looks at check-ins after this
-    welcomed INTEGER NOT NULL DEFAULT 0    -- 1 once the welcome DM has been sent
+    welcomed INTEGER NOT NULL DEFAULT 0,   -- 1 once the welcome DM has been sent
+    before_minutes INTEGER,                -- this person's usual timings; NULL means the default from env
+    after_minutes INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS moments (
@@ -16,7 +18,8 @@ CREATE TABLE IF NOT EXISTS moments (
     title TEXT NOT NULL,
     feeling TEXT NOT NULL,
     at INTEGER NOT NULL,          -- unix time of the moment
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    before_minutes INTEGER        -- "before" timing chosen for this moment; NULL means the person's usual
 );
 
 -- One row per scheduled DM. channel + scheduled_message_id let us cancel it.
@@ -41,6 +44,14 @@ CREATE TABLE IF NOT EXISTS events (
 );
 """
 
+# Columns added since the first deploy. CREATE TABLE IF NOT EXISTS leaves an existing table as it is.
+NEW_COLUMNS = [
+    ("users", "welcomed", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "before_minutes", "INTEGER"),
+    ("users", "after_minutes", "INTEGER"),
+    ("moments", "before_minutes", "INTEGER"),
+]
+
 
 def connect():
     conn = sqlite3.connect(os.environ.get("DATABASE_PATH", "moments.db"))
@@ -52,10 +63,9 @@ def connect():
 def init():
     with connect() as conn:
         conn.executescript(SCHEMA)
-        # CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so add newer columns here.
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
-        if "welcomed" not in columns:
-            conn.execute("ALTER TABLE users ADD COLUMN welcomed INTEGER NOT NULL DEFAULT 0")
+        for table, column, kind in NEW_COLUMNS:
+            if column not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
 
 def log_event(user_id, name):

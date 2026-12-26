@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from messages import EXAMPLES, FEELINGS, WHERE_TO_FIND_ME, escape, slack_time
+from messages import BUTTONS, EXAMPLES, FEELINGS, WHERE_TO_FIND_ME, escape, slack_time
 
 SUPPORT = json.loads((Path(__file__).parent / "support.json").read_text(encoding="utf-8"))
 
@@ -33,48 +33,107 @@ def confirm(title, body, yes):
     return {"title": text(title), "text": text(body), "confirm": text(yes), "deny": text("Cancel"), "style": "danger"}
 
 
-def add_moment_modal(before_minutes, after_minutes):
+def select(options, initial=None, action_id="value"):
+    options = [{"text": text(label), "value": value} for value, label in options.items()]
+    element = {"type": "static_select", "action_id": action_id, "options": options}
+    if initial:
+        element["initial_option"] = next(o for o in options if o["value"] == initial)
+    return element
+
+
+def field(block_id, label, element):
+    return {"type": "input", "block_id": block_id, "label": text(label), "element": element}
+
+
+TEMPLATES = ["1:1 with my manager", "Presentation", "Interview", "Appraisal", "First day", "Difficult conversation"]
+BEFORE_CHOICES = {"10": "10 minutes", "30": "30 minutes", "60": "1 hour"}
+AFTER_CHOICES = {"30": "30 minutes", "60": "1 hour", "120": "2 hours"}
+
+
+def title_field(title="", block_id="title"):
+    element = {"type": "plain_text_input", "action_id": "value", "max_length": 150,
+               "placeholder": text("e.g. Presenting at the team review")}
+    if title:
+        element["initial_value"] = title
+    return field(block_id, "What's coming up?", element)
+
+
+def add_moment_modal(before_minutes, after_minutes, moment=None):
+    """before/after: this person's usual timings. moment: pass one to edit it."""
+    when = {"type": "datetimepicker", "action_id": "value"}
+    if moment:
+        when["initial_date_time"] = moment["at"]
+    chosen_before = str(moment["before_minutes"] or "usual") if moment else "usual"
+    quick_picks = {"type": "actions", "elements": [
+        {**select({t: t for t in TEMPLATES}, action_id="pick_template"), "placeholder": text("Quick picks")}]}
     return {
         "type": "modal",
         "callback_id": "add_moment",
-        "title": text("Add a moment"),
+        "private_metadata": str(moment["id"]) if moment else "",
+        "title": text("Edit moment" if moment else "Add a moment"),
         "submit": text("Save"),
         "close": text("Cancel"),
         "blocks": [
-            {
-                "type": "input",
-                "block_id": "title",
-                "label": text("What's coming up?"),
-                "element": {
-                    "type": "plain_text_input",
-                    "action_id": "value",
-                    "max_length": 150,
-                    "placeholder": text("e.g. Presenting at the team review"),
-                },
-            },
-            {
-                "type": "input",
-                "block_id": "when",
-                "label": text("When is it?"),
-                "element": {"type": "datetimepicker", "action_id": "value"},
-            },
-            {
-                "type": "input",
-                "block_id": "feeling",
-                "label": text("How are you feeling about it?"),
-                "element": {
-                    "type": "static_select",
-                    "action_id": "value",
-                    "options": [{"text": text(label), "value": value} for value, label in FEELINGS.items()],
-                },
-            },
-            context(f"I'll DM you {before_minutes} minutes before and {after_minutes} minutes after. "
+            *([] if moment else [quick_picks]),
+            title_field(moment["title"] if moment else ""),
+            field("when", "When is it?", when),
+            field("feeling", "How are you feeling about it?",
+                  select(FEELINGS, moment["feeling"] if moment else None)),
+            field("before", "How long before should I check in?",
+                  select({"usual": f"My usual ({before_minutes} minutes)", **BEFORE_CHOICES}, chosen_before)),
+            context(f"I'll DM you once before and once {after_minutes} minutes after. "
                     "Only you will see these messages."),
         ],
     }
 
 
-def home_view(user_id, upcoming, paused):
+def with_title(view, title):
+    """The open Add a moment modal with its title filled in from a quick pick."""
+    # Slack keeps what was typed while the block_id stays the same, so a new title needs a new block_id.
+    blocks = [title_field(title, f"title:{title}") if b["block_id"].startswith("title") else b for b in view["blocks"]]
+    kept = ("type", "callback_id", "private_metadata", "title", "submit", "close")
+    return {**{key: view[key] for key in kept}, "blocks": blocks}
+
+
+def settings_modal(chosen, default):
+    before, after = (str(minutes or "default") for minutes in chosen)
+    return {
+        "type": "modal",
+        "callback_id": "settings",
+        "title": text("Settings"),
+        "submit": text("Save"),
+        "close": text("Cancel"),
+        "blocks": [
+            field("before", "Check in before a moment",
+                  select({"default": f"Default ({default[0]} minutes)", **BEFORE_CHOICES}, before)),
+            field("after", "Check in after a moment",
+                  select({"default": f"Default ({default[1]} minutes)", **AFTER_CHOICES}, after)),
+            context("This applies to moments you add or edit from now on."),
+        ],
+    }
+
+
+LOOKING_BACK = {"excited": "excited about", "nervous": "nervous about", "unsure": "unsure about", "dreading": "dreading"}
+
+
+def looking_back_line(row):
+    if row["good"]:
+        return f"Of {row['total']} things you were {LOOKING_BACK[row['feeling']]}, {row['good']} went okay or well."
+    return f"{row['total']} things you were {LOOKING_BACK[row['feeling']]} were rough, and you got through all of them."
+
+
+def outcome(moment):
+    if moment["stopped"]:
+        return "You asked me to stop"
+    if moment["answer"]:
+        return dict(BUTTONS["after"])[moment["answer"]]
+    return "No answer" if moment["status"] == "scheduled" else "Not asked, check-ins were paused"
+
+
+MAX_LISTED = 20  # Slack allows 100 blocks on the Home tab, and each moment uses two
+
+
+def home_view(user_id, upcoming, paused, past=(), looking_back=()):
     blocks = [
         section(f"Hello <@{user_id}> :wave: I'm Dost, a bot. Tell me about something coming up "
                 "and I'll check in briefly before and after. I'm not a therapist, and nobody else sees this."),
@@ -84,12 +143,28 @@ def home_view(user_id, upcoming, paused):
     ]
     if not upcoming:
         blocks.append(section("Nothing coming up. Use *Add a moment* above or from the shortcuts menu."))
-    for m in upcoming:
-        blocks.append({
-            **section(f"*{escape(m['title'])}*\n{slack_time(m['at'])} - {FEELINGS[m['feeling']]}"),
-            "accessory": button("Delete", "delete_moment", str(m["id"]),
-                                confirm=confirm("Delete this moment?", "Its check-ins will be cancelled.", "Delete")),
-        })
+    for m in upcoming[:MAX_LISTED]:
+        # A stopped moment can't be edited: saving it would start its check-ins again.
+        stopped = "\n_Check-ins stopped_" if m["stopped"] else ""
+        edit = [] if stopped else [button("Edit", "edit_moment", str(m["id"]))]
+        blocks += [
+            section(f"*{escape(m['title'])}*\n{slack_time(m['at'])} - {FEELINGS[m['feeling']]}{stopped}"),
+            {"type": "actions", "elements": edit + [
+                button("Delete", "delete_moment", str(m["id"]),
+                       confirm=confirm("Delete this moment?", "Its check-ins will be cancelled.", "Delete"))]},
+        ]
+    if len(upcoming) > MAX_LISTED:
+        blocks.append(context(f"And {len(upcoming) - MAX_LISTED} more after these."))
+    if past:
+        blocks += [{"type": "divider"}, {"type": "header", "text": text("Past moments")}]
+        blocks += [section(f"*{escape(m['title'])}*\n{slack_time(m['at'])} - {outcome(m)}") for m in past]
+    if looking_back:
+        blocks += [
+            {"type": "divider"},
+            {"type": "header", "text": text("Looking back")},
+            section("\n".join(looking_back_line(row) for row in looking_back)),
+            context("From the check-ins you answered in the last 90 days. Only you can see this."),
+        ]
     blocks += [
         {"type": "divider"},
         {"type": "header", "text": text("How I work")},
@@ -103,6 +178,7 @@ def home_view(user_id, upcoming, paused):
                 else "*Check-ins are on.*"),
         {"type": "actions", "elements": [
             button("Resume check-ins", "resume") if paused else button("Pause check-ins", "pause"),
+            button("Settings", "settings"),
             button("Find support", "find_support"),
             button("What I can and can't see", "privacy"),
             button("Tell a colleague", "tell_colleague"),
@@ -176,12 +252,12 @@ def safety_modal(sent_to_ai=False):
 def privacy_modal():
     return info_modal("What I can see", [
         section("*What I can see*\n"
-                "- The moments you add: title, time and how you feel about it\n"
+                "- The moments you add: title, time, how you feel about it and when to check in\n"
                 "- Which check-in buttons you tap\n"
                 "- What Slack sends with every tap or command, such as your username and the channel "
                 "you're in. I don't use or save those\n"
-                "- A message you choose with *Talk this through*. It is sent to Groq, an AI provider, "
-                "to write a reply, and I never save it"),
+                "- A message you choose with *Talk this through*, or a draft you paste into *How might this "
+                "land?*. It is sent to Groq, an AI provider, to write a reply, and I never save it"),
         section("*What I can't see*\n"
                 "- Any channel, DM or message you haven't chosen to show me\n"
                 "- Your profile, email or timezone\n"
@@ -192,18 +268,32 @@ def privacy_modal():
     ])
 
 
-AI_NOTICE = "The text of the message was sent to Groq, an AI provider, to write this. Dost doesn't save it."
+AI_NOTICE = "The text was sent to Groq, an AI provider, to write this. Dost doesn't save it."
 
 
-def thinking_modal():
-    return info_modal("Talk this through", [
-        section(":hourglass_flowing_sand: Thinking..."),
-        context("Unless it raises a safety concern, the message text is sent to Groq, an AI provider. "
-                "Dost never saves it."),
-    ])
+GROQ_NOTICE = "Unless it raises a safety concern, the text is sent to Groq, an AI provider. Dost never saves it."
 
 
-def talk_modal(status, result):
+def draft_modal():
+    return {
+        "type": "modal",
+        "callback_id": "check_draft",
+        "title": text("How might this land?"),
+        "submit": text("Check it"),
+        "close": text("Cancel"),
+        "blocks": [
+            field("draft", "Paste a message you're about to send",
+                  {"type": "plain_text_input", "action_id": "value", "multiline": True, "max_length": 3000}),
+            context(GROQ_NOTICE),
+        ],
+    }
+
+
+def thinking_modal(title="Talk this through"):
+    return info_modal(title, [section(":hourglass_flowing_sand: Thinking..."), context(GROQ_NOTICE)])
+
+
+def talk_modal(status, result, own_draft=False):
     if status in ("safety", "safety_output"):
         return safety_modal(sent_to_ai=status == "safety_output")
     if status == "empty":
@@ -213,11 +303,11 @@ def talk_modal(status, result):
     else:
         # AI output goes in plain_text so it can't render links or @mentions.
         blocks = [
-            section("*How I'd read it*"),
+            section("*How it might land*" if own_draft else "*How I'd read it*"),
             {"type": "section", "text": text(result["reading"])},
-            section("*You could say*"),
+            section("*A kinder version*" if own_draft else "*You could say*"),
             {"type": "section", "text": text(result["draft"])},
             context("This is an AI suggestion and may be wrong. Change it so it sounds like you."),
             context(AI_NOTICE),
         ]
-    return info_modal("Talk this through", blocks)
+    return info_modal("How might this land?" if own_draft else "Talk this through", blocks)

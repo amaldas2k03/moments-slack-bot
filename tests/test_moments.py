@@ -56,6 +56,48 @@ def test_24_hour_rule_ignores_stopped_moments(client):
     assert moments.validate("U2", NOW + 5 * HOUR, now=NOW) is None
 
 
+# --- timings ---
+
+def test_timing_comes_from_the_moment_then_settings_then_env(client):
+    at = NOW + 5 * HOUR
+    moments.save_settings("U1", 60, 120)
+    moments.add(client, "U1", "Usual", "nervous", at, now=NOW)
+    assert [r["post_at"] for r in checkins()] == [at - 60 * 60, at + 120 * 60]
+    moments.add(client, "U1", "Chosen", "nervous", at + 48 * HOUR, now=NOW, before_minutes=10)
+    assert checkins()[2]["post_at"] == at + 48 * HOUR - 10 * 60
+    assert moments.usual_minutes("U2") == (30, 60)
+
+
+def test_saving_settings_keeps_a_pause(client):
+    moments.pause(client, "U1")
+    moments.save_settings("U1", 10, None)
+    assert moments.is_paused("U1") and moments.usual_minutes("U1") == (10, 60)
+
+
+# --- editing ---
+
+def test_edit_swaps_the_scheduled_checkins(client):
+    old = moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
+    moments.add(client, "U1", "Moved", "excited", NOW + 4 * HOUR, now=NOW, replaces=old)
+    cancelled = {c.kwargs["scheduled_message_id"] for c in client.chat_deleteScheduledMessage.call_args_list}
+    assert cancelled == {"Q0", "Q1"}
+    assert [r["post_at"] for r in checkins()] == [NOW + 3.5 * HOUR, NOW + 5 * HOUR]
+    with db.connect() as conn:  # an edit isn't a second moment in the metrics
+        assert conn.execute("SELECT COUNT(*) FROM events WHERE name = 'moment_added'").fetchone()[0] == 1
+
+
+def test_failed_edit_leaves_the_old_moment_untouched(client):
+    old = moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
+    client.chat_scheduleMessage.side_effect = [
+        {"channel": "D1", "scheduled_message_id": "Q9"}, SlackApiError("boom", {"ok": False, "error": "x"}),
+    ]
+    with pytest.raises(SlackApiError):
+        moments.add(client, "U1", "Moved", "excited", NOW + 4 * HOUR, now=NOW, replaces=old)
+    client.chat_deleteScheduledMessage.assert_called_once_with(channel="D1", scheduled_message_id="Q9")
+    assert [m["title"] for m in moments.upcoming("U1", now=NOW)] == ["Demo"]
+    assert {r["status"] for r in checkins()} == {"scheduled"}
+
+
 # --- scheduling ---
 
 def test_schedules_before_and_after_and_stores_ids(client):

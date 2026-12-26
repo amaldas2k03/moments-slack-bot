@@ -7,7 +7,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import home
 import messages
+import moments
 
 
 class FakeApp:
@@ -32,7 +34,7 @@ def app(monkeypatch):
 
 def run_dost(app, typed):
     ack, client = MagicMock(), MagicMock()
-    app.on_dost(ack, {"text": typed, "trigger_id": "T"}, client)
+    app.on_dost(ack, {"text": typed, "trigger_id": "T"}, client, MagicMock(user_id="U1"))
     ack.assert_called_once()
     opened = client.views_open.call_args
     return ack.call_args.kwargs, opened and opened.kwargs["view"]["title"]["text"]
@@ -82,3 +84,94 @@ def test_tell_a_colleague_shows_a_link_and_posts_nothing(app):
     app.on_tell_colleague(MagicMock(), {"trigger_id": "T", "team": {"id": "T1"}, "api_app_id": "A1"}, client)
     assert "slack://app?team=T1&amp;id=A1&amp;tab=home" in json.dumps(client.views_open.call_args.kwargs["view"])
     client.chat_postMessage.assert_not_called()
+
+
+# --- add, edit and settings forms ---
+
+AT = 1_900_000_000
+
+
+def submit(app, client, title="Demo", at=AT, before="usual", editing="", title_block="title"):
+    choice = lambda value: {"value": {"selected_option": {"value": value}}}  # noqa: E731
+    values = {title_block: {"value": {"value": title}}, "when": {"value": {"selected_date_time": at}},
+              "feeling": choice("nervous"), "before": choice(before)}
+    ack = MagicMock()
+    app.submit_moment(ack, {"user": {"id": "U1"}}, {"private_metadata": editing, "state": {"values": values}}, client)
+    return ack.call_args.kwargs
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setattr("time.time", lambda: AT - 5 * 86400)
+    c = MagicMock()
+    ids = iter(range(100))
+    c.chat_scheduleMessage.side_effect = lambda **kw: {"channel": "D1", "scheduled_message_id": f"Q{next(ids)}"}
+    return c
+
+
+def test_editing_from_the_form_replaces_the_moment(app, client):
+    assert submit(app, client) == {}
+    old = moments.upcoming("U1")[0]["id"]
+    # An hour later would clash with the 24-hour rule if the moment being edited counted.
+    assert submit(app, client, title="Changed", at=AT + 3600, before="10", editing=str(old)) == {}
+    [moment] = moments.upcoming("U1")
+    assert (moment["title"], moment["at"]) == ("Changed", AT + 3600)
+    assert moments.get("U1", moment["id"])["before_minutes"] == 10
+
+
+def test_an_edited_title_is_safety_checked(app, client):
+    submit(app, client)
+    old = moments.upcoming("U1")[0]["id"]
+    assert submit(app, client, title="I want to die", editing=str(old))["view"]["title"]["text"] == "You're not alone"
+    assert moments.upcoming("U1")[0]["title"] == "Demo"
+
+
+def test_errors_point_at_the_title_block_even_after_a_quick_pick(app, client):
+    assert "title:Interview" in submit(app, client, title="  ", title_block="title:Interview")["errors"]
+
+
+def test_quick_pick_fills_the_title_and_keeps_the_rest(app):
+    view = home.add_moment_modal(30, 60)
+    for i, block in enumerate(view["blocks"]):
+        block.setdefault("block_id", str(i))  # Slack adds these
+    client = MagicMock()
+    app.on_pick_template(MagicMock(), {"view": {**view, "id": "V1", "hash": "x"}},
+                         {"selected_option": {"value": "Interview"}}, client)
+    new = client.views_update.call_args.kwargs["view"]
+    assert "id" not in new and len(new["blocks"]) == len(view["blocks"])
+    assert new["blocks"][1]["element"]["initial_value"] == "Interview"
+    assert new["blocks"][1]["block_id"] != "title"  # or Slack would keep showing the old text
+    assert new["blocks"][2:] == view["blocks"][2:]
+
+
+def test_settings_form_saves_the_choices(app):
+    choice = lambda value: {"value": {"selected_option": {"value": value}}}  # noqa: E731
+    app.submit_settings(MagicMock(), {"user": {"id": "U1"}},
+                        {"state": {"values": {"before": choice("10"), "after": choice("default")}}})
+    assert moments.settings("U1") == (10, None)
+
+
+# --- How might this land? ---
+
+def check_draft(app, monkeypatch, draft):
+    ai = MagicMock(return_value=("ok", {"reading": "Sounds sharp.", "draft": "Could you take a look?"}))
+    monkeypatch.setattr(app.llm, "talk_through", ai)
+    ack, client = MagicMock(), MagicMock()
+    app.submit_check_draft(ack, {"id": "V1", "state": {"values": {"draft": {"value": {"value": draft}}}}}, client)
+    return ack.call_args.kwargs, client, ai
+
+
+def test_draft_gets_a_reading_and_a_kinder_version(app, monkeypatch):
+    ack, client, ai = check_draft(app, monkeypatch, "Why is this late AGAIN")
+    assert ack["response_action"] == "update"
+    ai.assert_called_once_with("Why is this late AGAIN", app.llm.DRAFT_PROMPT)
+    dump = json.dumps(client.views_update.call_args.kwargs["view"])
+    assert "A kinder version" in dump and "Could you take a look?" in dump
+
+
+@pytest.mark.parametrize("draft", ["I want to die", "   "])
+def test_risky_or_empty_drafts_never_reach_the_ai(app, monkeypatch, draft):
+    ack, client, ai = check_draft(app, monkeypatch, draft)
+    ai.assert_not_called()
+    client.views_update.assert_not_called()
+    assert "errors" in ack or ack["view"]["title"]["text"] == "You're not alone"

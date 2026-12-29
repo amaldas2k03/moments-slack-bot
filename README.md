@@ -22,6 +22,7 @@ That led to four product rules:
 | Feature | How it works |
 |---|---|
 | **Add a moment** (global shortcut, `/dost add`, or *Tell me what's coming up* on the Home tab) | Title, date and time, and optionally a feeling (nervous, dread, unsure, ready, excited). You can also say what's on your mind about it. The form shows when Dost will message you, and *Change times* sets both timings for this moment. Rejects past times, times beyond Slack's 120-day scheduling limit, and moments within 24 hours of another active one (finished or stopped moments don't count). Schedules two DMs with `chat.scheduleMessage`: before and after (15 and 60 minutes unless you choose otherwise; the defaults are set in `.env`). |
+| **Check in on me** (message shortcut) | Opens the same form with the message as the name of the moment, for things like "can we talk tomorrow?". You set the time, because Dost doesn't know your timezone. Safety check first. Nothing is saved until you save the form, and nothing goes to the AI unless you say what's on your mind. |
 | **Edit a moment** (*Change* on the Home tab) | Change anything about an upcoming moment. The new check-ins are scheduled first and the old ones cancelled after, so a Slack error leaves the original as it was. |
 | **Check-in replies** | If you said what's on your mind, Groq writes both messages for that moment when you save it. If you didn't, or if the AI fails or writes something unsuitable, Dost sends prewritten ones. Before: Thanks / Skip the follow-up. After: Went well / It was okay / It was rough / Rather not say. Replies to your taps are prewritten and vary with the feeling. "Went well" offers to add another moment. No extra message is sent. If you said you were nervous or dreading it, the "before" message also has *Breathe first*. |
 | **Auto-pause** | Hourly. If your last two "after" check-ins each went 24 hours with no tap, check-ins pause and you get one message saying so. |
@@ -42,7 +43,7 @@ That led to four product rules:
 | Token | Scope | Why it's needed |
 |---|---|---|
 | Bot | `chat:write` | Schedule, cancel and send check-in DMs (`chat.scheduleMessage`, `chat.deleteScheduledMessage`) and the welcome and auto-pause DMs (`chat.postMessage`). Sending to a user ID lands in the app's own DM, so `im:write` isn't needed. |
-| Bot | `commands` | The shortcuts *Add a moment*, *I need a minute* and *How might this land?* (global) and *Talk this through* (message), and the `/dost` slash command. |
+| Bot | `commands` | The shortcuts *Add a moment*, *I need a minute* and *How might this land?* (global), *Talk this through* and *Check in on me* (message), and the `/dost` slash command. |
 | App-level | `connections:write` | Socket Mode: the bot connects out to Slack, so it needs no public URL. |
 
 Things that need **no scope**: the App Home (`views.publish`, `app_home_opened`), modals (`views.open`, `views.push`, `views.update`), the private `/dost help` reply (sent in the command's own response), and editing a check-in after a tap (the interaction's `response_url`).
@@ -51,7 +52,7 @@ Things that need **no scope**: the App Home (`views.publish`, `app_home_opened`)
 
 | Scope | What it would allow | Why we don't use it |
 |---|---|---|
-| `channels:history` | Read every message in public channels the bot is in | A work friend shouldn't read the room. *Talk this through* gets the one message you pick from the shortcut payload instead. |
+| `channels:history` | Read every message in public channels the bot is in | A work friend shouldn't read the room. *Talk this through* and *Check in on me* get the one message you pick from the shortcut payload instead. |
 | `im:history` | Read DMs with the bot | It would only help us see replies or confirm delivery. Buttons give replies without reading anything, and the Messages tab is read-only, so there's no free text. Delivery is inferred instead (see [Limitations](#limitations)). |
 | `users:read` | Names, profiles and timezones of everyone in the workspace | Only needed for timezones. Slack's `<!date^…>` formatting shows each time in the reader's own timezone, and the date-time picker returns a UTC timestamp. |
 | `reactions:read` | See emoji reactions | Tempting as a mood signal, but that's surveillance by another name. It's also a mood score, which the brief rules out. |
@@ -70,6 +71,7 @@ Nothing here is requested unless someone presses *Connect Google Calendar*. The 
 ## Privacy
 
 - **Stored:** your Slack user ID, moment titles, times, feelings, what's on your mind and the check-ins written from it, check-in timings, your usual timings, which button you tapped (a code like `went_well`, never free text), whether you paused, whether you've been welcomed, usage events (user ID, event name, timestamp) and, if you connect Google Calendar, an encrypted Google token.
+- **Stored if you save it:** a message you pick with *Check in on me* fills in the moment's title. You can change it first.
 - **Never stored or logged:** messages you run through *Talk this through*, drafts you check, what the AI says about them, and any text that matches the safety patterns. Logging stays at INFO because Bolt's DEBUG logging prints request payloads.
 - **Sent to a third party:** if you fill in *What's on your mind about it?*, that note, the title and the feeling go to Groq to write your check-ins. The form says so under the field. Leave it blank and nothing from the moment is sent. Otherwise only the text of a message you choose with *Talk this through*, or a draft you check with *How might this land?* or *Check how it sounds*, goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
 - **From Google Calendar, if you connect it:** titles and start times for the next 7 days, fetched only when you open the picker. Slack receives the list in order to show it to you. Events you don't pick are never stored or logged, and calendar data isn't sent to Groq unless you add a note to a moment you picked (its title goes with the note) or paste it there yourself.

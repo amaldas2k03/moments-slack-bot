@@ -1,17 +1,17 @@
 display_information:
   name: Dost
-  description: A work friend who remembers what matters to you, checks in at the right moment, and can't read your workspace.
+  description: Checks in around your big moments, and helps when a message is hard to read or hard to write.
   long_description: |
-    Dost means "friend" in Hindi. It's a small bot that does what a good friend at work does: remembers the thing you were nervous about, wishes you luck, and asks how it went.
+    Dost means "friend" in Hindi.
 
-    *Add a moment.* Tell Dost about a presentation, an interview or a hard conversation, and how you feel about it. You get one short message before and one after, and you answer with a tap. Ignore it and it goes quiet.
+    Tell me about something coming up at work, like a presentation, an interview or a hard conversation. I'll message you right before it and ask how it went after.
 
-    *Talk this through.* When a message lands badly, pick it and get a calm second reading and a draft reply. Only that message is sent to an AI provider (Groq), and Dost doesn't save it. AI can be wrong, so treat it as a second opinion.
+    I can also help you make sense of a tricky message, check one before you send it, or take a minute to breathe.
 
-    *What it can't do.* Dost can't read your channels or DMs, never posts to channels, and has no reports for managers. You can delete everything it knows about you at any time.
+    I only see what you share with me. I can't read your channels or DMs, and nothing goes to your manager. You can delete everything anytime.
 
-    Dost is a bot, not a therapist or an emergency service.
-  background_color: "#7a3e2b"
+    I'm a bot and I use AI for some replies, so I can get things wrong. I'm not a therapist or an emergency service.
+  background_color: "#a66112"
 features:
   app_home:
     home_tab_enabled: true
@@ -39,6 +39,10 @@ features:
       type: message
       callback_id: talk_through
       description: Understand a confusing or blunt message and draft a calm reply
+    - name: Check in on me  # Slack allows 24 characters
+      type: message
+      callback_id: check_in_message
+      description: Get a check-in before and after something this message is about
   slash_commands:
     # No url: Socket Mode delivers commands over the same connection.
     - command: /dost

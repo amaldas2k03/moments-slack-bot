@@ -1,5 +1,8 @@
 """Prewritten text. Check-ins use it unless someone said what's on their mind and the AI wrote theirs (llm.py)."""
 
+import html
+import re
+
 FEELINGS = {
     "excited": "Excited",
     "nervous": "Nervous",
@@ -102,7 +105,8 @@ HELP = (
     "• `/dost add` - tell me about something coming up\n"
     "• `/dost minute` - take a minute to breathe\n"
     "• `/dost help` - show this message\n"
-    "• *⋮* on any message → *Talk this through* - get a calm reading and a draft reply\n"
+    "• *⋮* on any message → *Talk this through* - see what it's saying and find a reply\n"
+    "• *⋮* on any message → *Check in on me* - get a check-in before and after what it's about\n"
     "• My Home tab → *Check a message* - see how your own draft might land before you send it\n\n"
     "Only you can see this."
 )
@@ -111,6 +115,14 @@ HELP = (
 def escape(text):
     # Slack treats &, < and > as control characters in message text.
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def plain(text):
+    """A message as people see it, on one line: Slack sends links, mentions and &, < and > in its own markup."""
+    text = re.sub(r"<[^|>]+\|([^>]+)>", r"\1", text)  # <https://x.y|label> and <#C1|general>
+    text = re.sub(r"<[@!#][^>]*>", "", text)  # mentions, which arrive as IDs
+    text = re.sub(r"<([^>]+)>", r"\1", text)  # bare links
+    return " ".join(html.unescape(text).split())
 
 
 def slack_time(ts, fallback="soon"):

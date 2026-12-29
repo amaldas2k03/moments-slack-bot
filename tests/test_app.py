@@ -2,7 +2,9 @@
 
 import importlib
 import json
+import re
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -308,6 +310,50 @@ def test_deleting_everything_updates_the_home_tab_and_says_so(app, client):
     assert moments.upcoming("U1") == []
     slack.views_publish.assert_called_once()
     assert "is deleted" in json.dumps(slack.views_update.call_args.kwargs["view"])
+
+
+# --- Check in on me, from a message ---
+
+def check_in_on(app, message):
+    client = MagicMock()
+    app.on_check_in_message(MagicMock(), {"user": {"id": "U1"}, "trigger_id": "T", "message": message}, client)
+    return client.views_open.call_args.kwargs["view"]
+
+
+def form_title(view):
+    [box] = [b for b in flat(view) if b.get("block_id") == "title"]
+    return box["element"].get("initial_value")
+
+
+@pytest.mark.parametrize("message, title", [
+    ({"text": "Hey, can we talk tomorrow?"}, "Hey, can we talk tomorrow?"),
+    ({"text": "<@U2> see <https://x.y/z|the deck> &amp;\n<#C1|general>  please <!here>"}, "see the deck & general please"),
+    ({"text": ""}, None), ({}, None),  # only an image or a file
+])
+def test_a_message_becomes_the_name_of_a_moment(app, message, title):
+    view = check_in_on(app, message)
+    assert view["callback_id"] == "add_moment" and form_title(view) == title
+    assert moments.upcoming("U1") == []  # nothing is saved until they save it
+
+
+def test_a_long_message_is_cut_at_a_word(app):
+    title = form_title(check_in_on(app, {"text": "We need to go over the numbers " * 10}))
+    assert len(title) <= 80 and title.endswith("...") and "numbe..." not in title
+    assert len(form_title(check_in_on(app, {"text": "<https://x.y/" + "z" * 200 + ">"}))) == 80
+
+
+def test_a_risky_message_offers_support_instead_of_the_form(app):
+    assert check_in_on(app, {"text": "I want to die"})["title"]["text"] == "Someone may need help"
+
+
+def test_every_shortcut_in_the_manifest_has_a_handler_and_fits_slacks_limits():
+    root = Path(__file__).parent.parent
+    manifest, code = root.joinpath("manifest.yaml").read_text(), root.joinpath("app.py").read_text()
+    names = re.findall(r"- name: ([^#\n]+?)\s*(?:#.*)?$", manifest, re.M)
+    ids = re.findall(r"callback_id: (\w+)", manifest)
+    assert len(names) == len(ids) == 5 and all(len(name) <= 24 for name in names)
+    assert all(f'@app.shortcut("{callback_id}")' in code for callback_id in ids)
+    assert len(re.search(r"^  description: (.+)$", manifest, re.M).group(1)) <= 140
 
 
 # --- How might this land? ---

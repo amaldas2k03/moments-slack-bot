@@ -379,18 +379,30 @@ def support_modal():
                       + support_blocks())
 
 
-def minute_modal():
-    # Fixed text, no AI. Opening it isn't logged.
-    return info_modal("Take a minute", [
-        section("*Breathe in a box*\n"
-                "1. Breathe in for 4 seconds\n2. Hold for 4\n3. Breathe out for 4\n4. Hold for 4\n"
-                "Four rounds take about a minute. If holding feels uncomfortable, skip it and just breathe slowly."),
-        {"type": "divider"},
-        section("*Or notice what's around you*\n"
-                "5 things you can see\n4 you can feel\n3 you can hear\n2 you can smell\n1 you can taste"),
-        {"type": "actions", "elements": [button("Find support", "find_support")]},
-        context("Nothing about this is saved."),
-    ])
+MINUTE_WAYS = {"breathe": "Breathe", "around": "Look around"}
+
+
+def minute_modal(way="breathe", gif=None):
+    """One way to pause at a time. Fixed text, no AI, and opening it isn't logged. gif: the breathing guide's address."""
+    options = [button(label, f"minute:{key}", key, style="primary" if key == way else None)
+               for key, label in MINUTE_WAYS.items()]
+    if way == "around":
+        guide = titled("Take your time and find:", "5 things you can see\n4 things you can feel\n3 things you can hear\n"
+                                                   "2 things you can smell\n1 thing you can taste")
+    elif gif:
+        guide = {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
+            {"type": "text", "text": "In for 4, out for 6. Six rounds take a minute."}]}]}
+    else:
+        guide = titled("Breathe in for 4 seconds, then out for 6", "Six rounds take a minute. Go at your own pace.")
+    image = [{"type": "image", "image_url": gif, "alt_text": "A circle that grows for 4 seconds as you breathe in, "
+              "then shrinks for 6 seconds as you breathe out"}] if gif and way == "breathe" else []
+    return {"type": "modal", "callback_id": "minute", "title": text("Take a minute"), "close": text("Done"), "blocks": [
+        rows("Options", [{"type": "actions", "elements": options}]),
+        *image,
+        rows("How", [guide]),
+        rows("Support", [{"type": "actions", "elements": [button("Find support", "find_support")]},
+                         context("Nothing about this is saved.")]),
+    ]}
 
 
 def tell_colleague_modal(team_id, app_id):

@@ -6,13 +6,11 @@ import json
 import logging
 import os
 import secrets
-import threading
 import time
 from datetime import datetime, timezone
 from http.client import HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode
 from urllib.request import Request, urlopen
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -202,34 +200,3 @@ def log_failure(step, error):
 
 def rfc3339(ts):
     return datetime.fromtimestamp(ts, timezone.utc).isoformat()
-
-
-# --- The callback page: the only thing on this port ---
-
-class Callback(BaseHTTPRequestHandler):
-    timeout = 10
-    server_version, sys_version = "Dost", ""
-
-    def do_GET(self):
-        url = urlsplit(self.path)
-        found = url.path == CALLBACK_PATH
-        body = (on_callback(url.query) if found else "Not found").encode()
-        self.send_response(200 if found else 404)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        pass  # the default log line includes the URL, which holds Google's one-time code
-
-
-def start_server():
-    """Runs only when Google is set up. Railway sets PORT; without it, only this computer can connect."""
-    port = os.environ.get("PORT")
-    server = ThreadingHTTPServer(("0.0.0.0" if port else "127.0.0.1", int(port or 8080)), Callback)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server

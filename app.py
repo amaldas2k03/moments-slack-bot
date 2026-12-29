@@ -17,6 +17,7 @@ import llm
 import messages
 import moments
 import safety
+import web
 
 load_dotenv()
 # INFO shows connection status only. Never raise to DEBUG: it logs request payloads, which contain message text.
@@ -62,7 +63,29 @@ def on_dost(ack, body, client, context):
 @app.action("breathe")  # the button on "before" check-ins and the Home tab
 def open_minute(ack, body, client):
     ack()  # not logged, same as Find support
-    client.views_open(trigger_id=body["trigger_id"], view=home.minute_modal())
+    # The written steps open first and the GIF is added after, so trouble loading it never leaves someone with nothing.
+    opened = client.views_open(trigger_id=body["trigger_id"], view=home.minute_modal())
+    add_gif(client, opened["view"]["id"])
+
+
+def add_gif(client, view_id):
+    """True if it is on screen."""
+    if not web.gif_url():
+        return False
+    try:
+        client.views_update(view_id=view_id, view=home.minute_modal(gif=web.gif_url()))
+        return True
+    except SlackApiError as e:  # Slack couldn't load it, or the window is already closed
+        logging.warning("breathing GIF not shown: %s", e.response["error"])
+        return False
+
+
+@app.action(re.compile(r"^minute:"))
+def on_minute_choice(ack, body, action, client):
+    ack()
+    way, view_id = action["action_id"].split(":")[1], body["view"]["id"]
+    if way == "around" or not add_gif(client, view_id):
+        client.views_update(view_id=view_id, view=home.minute_modal(way))
 
 
 # --- Add or edit a moment ---
@@ -376,7 +399,7 @@ def hourly_jobs():
 
 if __name__ == "__main__":
     db.init()
-    if gcal.enabled():
-        gcal.start_server()
+    if gcal.enabled() or web.gif_url():
+        web.start()
     threading.Thread(target=hourly_jobs, daemon=True).start()
     SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start()

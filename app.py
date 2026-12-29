@@ -51,6 +51,8 @@ def on_dost(ack, body, client, context):
         return open_add_moment(ack, body, client, context)
     if typed == "minute":
         return open_minute(ack, body, client)
+    if typed == "tone":
+        return open_check_draft(ack, body, client)
     if safety.is_risky(typed):  # someone may type to Dost as if it were a person
         ack()
         client.views_open(trigger_id=body["trigger_id"], view=home.safety_modal())
@@ -58,9 +60,8 @@ def on_dost(ack, body, client, context):
         ack(response_type="ephemeral", text=messages.HELP)
 
 
-# --- I need a minute ---
+# --- Take a minute ---
 
-@app.shortcut("need_a_minute")
 @app.action("breathe")  # the button on "before" check-ins and the Home tab
 def open_minute(ack, body, client):
     ack()  # not logged, same as Find support
@@ -101,7 +102,6 @@ def moment_view(user_id, form=None, moment=None):
                              paused=moments.is_paused(user_id), opening=form is None)
 
 
-@app.shortcut("add_moment")
 @app.action("open_add_moment")
 def open_add_moment(ack, body, client, context):
     ack()
@@ -380,7 +380,6 @@ def on_talk_done(ack):
 
 # --- How might this land? ---
 
-@app.shortcut("check_draft")
 @app.action("check_draft")  # the button on the Home tab
 def open_check_draft(ack, body, client):
     ack()

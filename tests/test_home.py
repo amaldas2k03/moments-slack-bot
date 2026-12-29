@@ -118,6 +118,13 @@ def test_welcome_is_sent_only_once(client):
     client.chat_postMessage.assert_called_once()
 
 
+def test_welcome_is_short_and_offers_the_form(client):
+    moments.welcome(client, "U1")
+    sent = client.chat_postMessage.call_args.kwargs
+    assert len(sent["text"]) < 250 and "a bot" in sent["text"]
+    assert "open_add_moment" in json.dumps(sent["blocks"])
+
+
 def test_welcome_keeps_a_pause_and_skips_people_with_a_moment(client):
     moments.pause(client, "U1")
     moments.welcome(client, "U1")

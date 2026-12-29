@@ -104,22 +104,6 @@ WELCOME = (
 WELCOME_NOTE = "You can't type to me here. To see everything else I can do, open my Home tab."
 
 HELP = (
-    "• *Did a message sting?* Hover over it, click *⋮*, then *Talk this through*.\n"
-    "• *About to send something tricky?* Click *+* by the message box, then *How might this land?*\n"
-    "• *Need a breather?* Type `/dost minute` anywhere.\n"
-    "• *Something else coming up?* Type `/dost add` anywhere."
-)
-
-WELCOME = (
-    "Hi, I'm Dost, a bot. :wave: Tell me about something coming up at work and I'll check in briefly "
-    "before and after. Only you see these messages.\n\n"
-    f"*For example*\n{EXAMPLES}\n\n"
-    f"*Other ways I can help*\n{MORE_HELP}\n\n"
-    "You can't type to me here, and that's on purpose: I only know what you choose to tell me. "
-    "I won't message you again unless you add a moment."
-)
-
-HELP = (
     "*Here's what I can do*\n"
     "• `/dost add` - tell me about something coming up\n"
     "• `/dost minute` - take a minute to breathe\n"

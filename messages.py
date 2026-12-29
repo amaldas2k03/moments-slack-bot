@@ -1,9 +1,7 @@
 """Prewritten check-in text. No LLM: the words here are chosen, not generated."""
 
-import re
-
 FEELINGS = {
-    "excited": "Excited",  # no longer offered, but moments saved with it still need its words
+    "excited": "Excited",
     "nervous": "Nervous",
     "unsure": "Unsure",
     "dreading": "Dreading it",
@@ -12,36 +10,39 @@ FEELINGS = {
 NO_FEELING = "none"  # saying how you feel is optional
 
 FEELING_EMOJI = {
-    "nervous": ":grimacing:",
+    "nervous": ":cold_sweat:",
     "unsure": ":thinking_face:",
     "dreading": ":persevere:",
     "ready": ":muscle:",
+    "excited": ":star-struck:",
 }
 
+# A check-in is a headline and one line that depends on the feeling. The form shows that line before anything is sent.
+HEADLINES = {"before": "*{title}* starts at {time}.", "after": "*{title}* should be done now."}
+
 BEFORE = {
-    "excited": "*{title}* is {when}. Hope it's as good as you're expecting!",
-    "nervous": "*{title}* is {when}. Nerves often just mean it matters to you.",
-    "unsure": "*{title}* is {when}. You don't need it all figured out to show up.",
-    "dreading": "*{title}* is {when}. Getting through it is enough. One slow breath first can help.",
-    "ready": "*{title}* is {when}. You've got this. Good luck!",
-    # The form shows people these two lines, so keep the wording the same in both places: see preview().
-    "none": "*{title}* is {when}.\nHeads up, it's almost time. Good luck!",
+    "excited": "Hope it's as good as you're expecting!",
+    "nervous": "Nerves often just mean it matters to you.",
+    "unsure": "You don't need it all figured out to show up.",
+    "dreading": "Getting through it is enough. One slow breath first can help.",
+    "ready": "You've got this. Good luck!",
+    "none": "Heads up, it's almost time. Good luck!",
 }
 
 AFTER = {
-    "excited": "*{title}* should be done now. How did it go?",
-    "nervous": "*{title}* is behind you now. How did it go?",
-    "unsure": "*{title}* should be over. How did it turn out?",
-    "dreading": "*{title}* is done. Whatever happened, you got through it. How was it?",
-    "ready": "*{title}* should be done now. How did it go?",
-    "none": "*{title}* should be done now.\nHey, how did it go?",
+    "excited": "How did it go?",
+    "nervous": "You got through it. How did it go?",
+    "unsure": "How did it turn out?",
+    "dreading": "Whatever happened, you got through it. How was it?",
+    "ready": "How did it go?",
+    "none": "Hey, how did it go?",
 }
 
 
 BUTTONS = {
-    "before": [("thanks", "Thanks"), ("not_now", "Not now"), ("stop", "Stop asking about this")],
+    "before": [("thanks", "Thanks"), ("stop", "Skip the follow-up")],
     "after": [("went_well", "Went well"), ("okay", "It was okay"), ("rough", "It was rough"),
-              ("stop", "Stop asking about this")],
+              ("stop", "Rather not say")],
 }
 
 REPLIES = {
@@ -53,6 +54,7 @@ REPLIES = {
         "ready": "Go get it. I'll check in after.",
         "none": "Good luck. I'll check in after.",
     },
+    # No longer a button, but check-ins sent before it was removed still have it.
     "not_now": {f: "No problem. I'll leave you to it." for f in (*FEELINGS, NO_FEELING)},
     "went_well": {
         "excited": "Love that. Glad it lived up to it.",
@@ -88,18 +90,31 @@ AUTO_PAUSED = (
 
 EXAMPLES = "• Presenting at the team review\n• An appraisal with my manager\n• First day on a new project"
 
-WHERE_TO_FIND_ME = (
-    "• *+* or :zap: shortcuts by the message box → *Add a moment*\n"
-    "• The same menu → *How might this land?* or *I need a minute*\n"
-    "• *⋮* on any message → *Talk this through*\n"
-    "• Type `/dost` in any channel or DM"
+MORE_HELP = (
+    "• *Did a message sting?* Hover over it, click *⋮*, then *Talk this through*.\n"
+    "• *About to send something tricky?* Click *+* by the message box, then *How might this land?*\n"
+    "• *Need a breather?* Type `/dost minute` anywhere.\n"
+    "• *Something else coming up?* Type `/dost add` anywhere."
+)
+
+WELCOME = (
+    "Hi, I'm Dost, a bot. :wave: Got something big coming up at work? Tell me about it. I'll message you right "
+    "before it starts and ask how it went afterward. Only you see these messages."
+)
+WELCOME_NOTE = "You can't type to me here. To see everything else I can do, open my Home tab."
+
+HELP = (
+    "• *Did a message sting?* Hover over it, click *⋮*, then *Talk this through*.\n"
+    "• *About to send something tricky?* Click *+* by the message box, then *How might this land?*\n"
+    "• *Need a breather?* Type `/dost minute` anywhere.\n"
+    "• *Something else coming up?* Type `/dost add` anywhere."
 )
 
 WELCOME = (
     "Hi, I'm Dost, a bot. :wave: Tell me about something coming up at work and I'll check in briefly "
     "before and after. Only you see these messages.\n\n"
     f"*For example*\n{EXAMPLES}\n\n"
-    f"*Where to find me*\n{WHERE_TO_FIND_ME}\n\n"
+    f"*Other ways I can help*\n{MORE_HELP}\n\n"
     "You can't type to me here, and that's on purpose: I only know what you choose to tell me. "
     "I won't message you again unless you add a moment."
 )
@@ -130,14 +145,26 @@ def slack_clock(ts):
     return f"<!date^{ts}^{{time}}|soon>"
 
 
-def checkin_text(kind, feeling, title, at):
-    template = BEFORE[feeling] if kind == "before" else AFTER[feeling]
-    return template.format(title=escape(title), when=slack_time(at))
+def headline(kind, title, at):
+    # Only the time: Slack writes "Today" with a capital, which reads wrong in the middle of a sentence.
+    return HEADLINES[kind].format(title=escape(title), time=slack_clock(at))
 
 
 def preview(kind, feeling):
-    """A check-in without its opening line about the title, to show in the form before there is a title."""
-    return re.split(r"\.\s", (BEFORE if kind == "before" else AFTER)[feeling], maxsplit=1)[1]
+    """The line under the headline."""
+    return (BEFORE if kind == "before" else AFTER)[feeling]
+
+
+def checkin_text(kind, feeling, title, at):
+    return f"{headline(kind, title, at)}\n{preview(kind, feeling)}"
+
+
+def answered_text(kind, choice, feeling, title, at):
+    """What a check-in shrinks to once it is answered."""
+    reply = REPLIES[choice][feeling]
+    if kind == "after" and choice != "stop":
+        return f"*{escape(title)}*: {dict(BUTTONS['after']).get(choice, '').lower()}\n{reply}"
+    return f"{headline(kind, title, at)}\n{reply}"
 
 
 def checkin_blocks(moment_id, kind, feeling, text):

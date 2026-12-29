@@ -4,6 +4,7 @@ import time
 from slack_sdk.errors import SlackApiError
 
 import db
+import home
 import messages
 
 DAY = 24 * 60 * 60
@@ -145,7 +146,7 @@ def answer(client, user_id, value, choice, now=None):
             (int(moment_id), kind),
         ).fetchone()
     if row is None or row["user_id"] != user_id or choice not in messages.REPLIES:
-        return "This moment has been changed or deleted."
+        return "This one was changed or removed, so there's nothing to answer."
     if row["status"] == "scheduled":  # first tap counts; later taps just re-show the reply
         with db.connect() as conn:
             conn.execute(
@@ -155,8 +156,7 @@ def answer(client, user_id, value, choice, now=None):
         db.log_event(user_id, f"answered_{choice}")
     if choice == "stop":
         cancel_pending(client, int(moment_id))
-    question = messages.checkin_text(kind, row["feeling"], row["title"], row["at"])
-    return f"{question}\n\n_{messages.REPLIES[choice][row['feeling']]}_"
+    return messages.answered_text(kind, choice, row["feeling"], row["title"], row["at"])
 
 
 def pause(client, user_id):
@@ -235,7 +235,7 @@ def welcome(client, user_id):
         ).rowcount
         has_moment = conn.execute("SELECT 1 FROM moments WHERE user_id = ?", (user_id,)).fetchone()
     if first_time and not has_moment:
-        client.chat_postMessage(channel=user_id, text=messages.WELCOME)
+        client.chat_postMessage(channel=user_id, text=messages.WELCOME, blocks=home.welcome_blocks())
 
 
 def upcoming(user_id, now=None):

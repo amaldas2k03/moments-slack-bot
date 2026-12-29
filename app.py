@@ -310,20 +310,35 @@ def on_talk_through(ack, shortcut, client):
 @app.action(re.compile(r"^reply_style:"))
 def on_reply_style(ack, body, action, client):
     ack()
-    view = home.with_reply_style(body["view"], action["action_id"].split(":")[1])
-    client.views_update(view_id=body["view"]["id"], view=view)
+    view, message = body["view"], action["value"]
+    state, style, found = home.read_talk(view), action["action_id"].split(":")[1], ()
+    if style != "own" and style not in state["replies"]:
+        # Asked for on the first tap, not up front, because most people won't need them and Groq limits calls per day.
+        found = llm.other_replies(message)
+    client.views_update(view_id=view["id"], view=home.talk_view(home.pick_style(state, style, found), message))
 
 
-@app.action(re.compile(r"^more_styles:"))
-def on_more_styles(ack, body, action, client):
+@app.action("check_own")
+def on_check_own(ack, body, action, client):
     ack()
-    # Asked for on the first click, not up front, because most people won't need them and Groq limits calls per day.
-    found = llm.other_replies(action["value"])
-    view = home.with_more_styles(body["view"], action["action_id"].split(":")[1], found, action["value"])
-    client.views_update(view_id=body["view"]["id"], view=view)
+    view_id, message, state = body["view"]["id"], action["value"], home.read_talk(body["view"])
+    draft = state["mine"].strip()
+    if safety.is_risky(draft):
+        return client.views_update(view_id=view_id, view=home.safety_modal())
+    if draft:
+        client.views_update(view_id=view_id, view=home.talk_view(state, message, "checking"))
+    status, result = llm.talk_through(draft, llm.DRAFT_PROMPT)
+    if status == "safety_output":
+        return client.views_update(view_id=view_id, view=home.safety_modal(sent_to_ai=True))
+    client.views_update(view_id=view_id, view=home.talk_view(state, message, (status, result)))
 
 
-# --- How might this land? Also the "Check how this sounds" button on Talk this through. ---
+@app.view("talk")
+def on_talk_done(ack):
+    ack()  # Done only closes the window: nothing is sent or saved
+
+
+# --- How might this land? ---
 
 @app.shortcut("check_draft")
 @app.action("check_draft")  # the button on the Home tab
@@ -335,15 +350,15 @@ def open_check_draft(ack, body, client):
 @app.view("check_draft")
 def submit_check_draft(ack, view, client):
     [(box, fields)] = view["state"]["values"].items()  # the form only has one text box
-    title, above = view["title"]["text"], home.above_box(view["blocks"])
+    title = view["title"]["text"]
     draft = fields["value"]["value"].strip()
     if not draft:
         return ack(response_action="errors", errors={box: "Write a message first."})
     if safety.is_risky(draft):
         return ack(response_action="update", view=home.safety_modal())
-    ack(response_action="update", view=home.thinking_modal(title, above))
+    ack(response_action="update", view=home.thinking_modal(title))
     status, result = llm.talk_through(draft, llm.DRAFT_PROMPT)
-    client.views_update(view_id=view["id"], view=home.check_modal(status, result, draft, title, above))
+    client.views_update(view_id=view["id"], view=home.check_modal(status, result, draft, title))
 
 
 def hourly_jobs():

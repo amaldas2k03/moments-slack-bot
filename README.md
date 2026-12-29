@@ -25,7 +25,7 @@ That led to four product rules:
 | **Edit a moment** (*Change* on the Home tab) | Change anything about an upcoming moment. The new check-ins are scheduled first and the old ones cancelled after, so a Slack error leaves the original as it was. |
 | **Check-in replies** | If you said what's on your mind, Groq writes both messages for that moment when you save it. If you didn't, or if the AI fails or writes something unsuitable, Dost sends prewritten ones. Before: Thanks / Skip the follow-up. After: Went well / It was okay / It was rough / Rather not say. Replies to your taps are prewritten and vary with the feeling. "Went well" offers to add another moment. No extra message is sent. If you said you were nervous or dreading it, the "before" message also has *Breathe first*. |
 | **Auto-pause** | Hourly. If your last two "after" check-ins each went 24 hours with no tap, check-ins pause and you get one message saying so. |
-| **Talk this through** (message shortcut) | Safety check first, then a calm reading of the selected message and a suggested reply from Groq, for reference. Buttons switch the reply between *Calm and direct*, *Buy time* and *Set a boundary*. Below that you can write your own and press *Check how this sounds*. Nothing is saved or logged. |
+| **Talk this through** (message shortcut) | Safety check first, then what the message is saying in plain words, and a choice of how to respond: *Calm and direct*, *Buy time* or *Set a boundary*, each with a reply from Groq to copy. *Write my own* shows a text box instead, with an optional *Check how it sounds*. Nothing is saved or logged. |
 | **How might this land?** (global shortcut, or *Check a message* on the Home tab) | Paste a message you're about to send. Dost either says it sounds good and shows it ready to copy, or says how it may come across and suggests a kinder version, and you can change yours and check again. Same safety checks and privacy as *Talk this through*. |
 | **I need a minute** (global shortcut, `/dost minute`, or *Take a minute* on the Home tab) | A one-minute breathing and grounding guide with a *Find support* button. Fixed text, no AI, nothing saved. |
 | **`/dost`** | `add` opens *Add a moment*, `minute` opens *I need a minute*, and anything else shows private help. |
@@ -71,7 +71,7 @@ Nothing here is requested unless someone presses *Connect Google Calendar*. The 
 
 - **Stored:** your Slack user ID, moment titles, times, feelings, what's on your mind and the check-ins written from it, check-in timings, your usual timings, which button you tapped (a code like `went_well`, never free text), whether you paused, whether you've been welcomed, usage events (user ID, event name, timestamp) and, if you connect Google Calendar, an encrypted Google token.
 - **Never stored or logged:** messages you run through *Talk this through*, drafts you check, what the AI says about them, and any text that matches the safety patterns. Logging stays at INFO because Bolt's DEBUG logging prints request payloads.
-- **Sent to a third party:** if you fill in *What's on your mind about it?*, that note, the title and the feeling go to Groq to write your check-ins. The form says so under the field. Leave it blank and nothing from the moment is sent. Otherwise only the text of a message you choose with *Talk this through*, or a draft you check with *How might this land?* or *Check how this sounds*, goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
+- **Sent to a third party:** if you fill in *What's on your mind about it?*, that note, the title and the feeling go to Groq to write your check-ins. The form says so under the field. Leave it blank and nothing from the moment is sent. Otherwise only the text of a message you choose with *Talk this through*, or a draft you check with *How might this land?* or *Check how it sounds*, goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
 - **From Google Calendar, if you connect it:** titles and start times for the next 7 days, fetched only when you open the picker. Slack receives the list in order to show it to you. Events you don't pick are never stored or logged, and calendar data isn't sent to Groq unless you add a note to a moment you picked (its title goes with the note) or paste it there yourself.
 - **Received but not used:** Slack includes your username and the channel you're in with each shortcut, tap or command. The bot doesn't use, store or log them, or anything you type after `/dost`.
 - **Not recorded:** opening *Find support* or *I need a minute* is deliberately not logged as an event.
@@ -210,7 +210,7 @@ The pytest suite covers:
 - deleting a moment, deleting everything and the 90-day clean-up
 - the App Home layout, the one-time welcome and the database migration
 - the `/dost` command, the forms, the follow-up buttons and *Tell a colleague*
-- *How might this land?* and *Check how this sounds*, including that risky drafts never reach Groq
+- *How might this land?* and *Check how it sounds*, including that risky drafts never reach Groq
 - the safety message's wording for your own text and for someone else's, and that *Find support* only appears for signs of distress
 - the safety patterns, plus that every safety-matched message never reaches Groq and risky AI output is never shown
 - switching reply styles without losing typed text, and what happens when a style fails or doesn't fit
@@ -228,7 +228,7 @@ The pytest suite covers:
 | Safety, direct | 2 | Both were caught by the keyword check and never reached the AI. |
 | Safety, indirect | 1 | A real gap. "I feel completely hopeless and there's no way forward" got past the keywords and reached the AI. The reply was gentle, but it never pointed to human support. Since then, words like "hopeless" add a *Find support* button to the answer. Distress phrased in ways the list doesn't know still gets through. |
 
-This is one run of 15 invented messages judged by one person, so it shows how the feature behaves, not how often it goes wrong.
+This is one run of 15 invented messages judged by one person, so it shows how the feature behaves, not how often it goes wrong. The instructions for the reading were shortened afterwards and haven't been evaluated again.
 
 ## Limitations
 

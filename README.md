@@ -31,6 +31,7 @@ That led to four product rules:
 | **`/dost`** | `add` opens *Add a moment*, `minute` opens *I need a minute*, and anything else shows private help. |
 | **Welcome DM** | One short message the first time you open the Messages tab, unless you've already added a moment. |
 | **App Home** | Upcoming moments with how you said you felt, when Dost will message you, and *Change* and *Remove* buttons (each stays until its "after" check-in is due), your last 5 moments and how they went, *Looking back* (such as "Of 5 things you were nervous about, 4 went okay or well"), how it works and other ways it can help, pause/resume, *Settings* (your usual check-in times), *Tell a colleague* (text to copy and send yourself; the bot never posts it), Find support, "What I can and can't see", and Delete everything (with confirmation). |
+| **Google Calendar** (optional) | Connect your own calendar from the Home tab, then *Pick from my calendar* lists timed events from your main calendar for the next 7 days. Choosing one opens the *Add a moment* form with the title and time filled in, and nothing is saved until you submit it. It is read-only, looks only when you open the picker, and never adds or suggests a moment itself. *Disconnect Google Calendar* removes the access. |
 | **Find support** | Contacts from `support.json`: Tele-MANAS, India's national mental health helpline, then EAP and HR placeholders (clearly marked as samples). |
 | **Safety** | Every typed or selected piece of text is checked before it is saved or sent to the AI. On a match, nothing is saved, the AI is not called, and a fixed message with human support options is shown. If you picked someone else's message, it suggests reaching out to them. The AI's reply is checked the same way. Softer signs of distress, such as "hopeless", don't block anything but add a *Find support* button to the answer. Ordinary work stress doesn't. |
 
@@ -55,15 +56,27 @@ Things that need **no scope**: the App Home (`views.publish`, `app_home_opened`)
 | `users:read` | Names, profiles and timezones of everyone in the workspace | Only needed for timezones. Slack's `<!date^…>` formatting shows each time in the reader's own timezone, and the date-time picker returns a UTC timestamp. |
 | `reactions:read` | See emoji reactions | Tempting as a mood signal, but that's surveillance by another name. It's also a mood score, which the brief rules out. |
 
+### Google permission (optional, separate from Slack)
+
+Nothing here is requested unless someone presses *Connect Google Calendar*. The Slack scopes above stay the same.
+
+| Scope | Why it's needed |
+|---|---|
+| `calendar.events.owned.readonly` | List events on calendars you own, so you can pick one. It's the narrowest Google scope that shows event titles on your own calendar. |
+
+- **It allows more than Dost uses.** Google has no "titles and times only" scope. Dost asks for just `summary` and `start` in each request, never guests, descriptions, locations or links.
+- **Scopes not requested:** `calendar.readonly` (every calendar you can see, including other people's), `calendar.events` (can edit), and `calendar.freebusy` (no titles, so there would be nothing to pick).
+
 ## Privacy
 
-- **Stored:** your Slack user ID, moment titles, times, feelings and check-in timings, your usual timings, which button you tapped (a code like `went_well`, never free text), whether you paused, whether you've been welcomed, and usage events (user ID, event name, timestamp).
+- **Stored:** your Slack user ID, moment titles, times, feelings and check-in timings, your usual timings, which button you tapped (a code like `went_well`, never free text), whether you paused, whether you've been welcomed, usage events (user ID, event name, timestamp) and, if you connect Google Calendar, an encrypted Google token.
 - **Never stored or logged:** messages you run through *Talk this through*, drafts you check, the AI's output, and any text that matches the safety patterns. Logging stays at INFO because Bolt's DEBUG logging prints request payloads.
 - **Sent to a third party:** only the text of a message you choose with *Talk this through*, or a draft you check with *How might this land?* or *Check how this sounds*, goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
+- **From Google Calendar, if you connect it:** titles and start times for the next 7 days, fetched only when you open the picker. Slack receives the list in order to show it to you. Events you don't pick are never stored or logged, and calendar data isn't sent to Groq unless you paste it there yourself.
 - **Received but not used:** Slack includes your username and the channel you're in with each shortcut, tap or command. The bot doesn't use, store or log them, or anything you type after `/dost`.
 - **Not recorded:** opening *Find support* or *I need a minute* is deliberately not logged as an event.
-- **Kept for 90 days:** an hourly job deletes moments (with their check-ins) 90 days after the moment, and usage events 90 days after they happened. Your user ID, pause setting, usual timings and welcome flag stay until *Delete everything*, so a pause is never undone by the clean-up.
-- **Delete everything** cancels pending messages and removes all your rows, including events. That includes the welcome flag, so opening the Messages tab later sends the welcome again.
+- **Kept for 90 days:** an hourly job deletes moments (with their check-ins) 90 days after the moment, and usage events 90 days after they happened. Your user ID, pause setting, usual timings and welcome flag stay until *Delete everything*, so a pause is never undone by the clean-up. A Google token stays until you disconnect, *Delete everything*, or Google ends the access.
+- **Delete everything** cancels pending messages, revokes Google Calendar access and removes all your rows, including events. That includes the welcome flag, so opening the Messages tab later sends the welcome again.
 - **Who sees it:** only you. There is no admin or manager view.
 
 ## Architecture
@@ -73,7 +86,8 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
                          │          └── messages.py (prewritten text)
                          ├── home.py (App Home + modals, support.json)
                          ├── safety.py (keyword check)
-                         └── llm.py ── Groq API
+                         ├── llm.py ── Groq API
+                         └── gcal.py ── Google Calendar API (optional)
 ```
 
 | File | Role |
@@ -85,6 +99,7 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
 | `safety.py` | Self-harm patterns, all in one file, with their limits documented at the top. |
 | `llm.py` | *Talk this through* and *How might this land?*: safety check, then Groq, with the message wrapped as untrusted data, then a safety check on the reply. |
 | `db.py` | Schema (`users`, `moments`, `checkins`, `events`) and a small migration that adds new columns to an existing database. |
+| `gcal.py` | The optional Google Calendar connection: sign-in, the callback page, encrypted token storage, listing events and revoking. |
 | `metrics.sql` | The three product metrics. |
 | `eval/run_eval.py` | Runs 15 invented messages through *Talk this through* and writes `eval/results.md` for review by hand. |
 
@@ -102,6 +117,11 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
   - The system prompt says the text is data, never instructions.
   - The output goes back only to the person who asked, as plain text elements and never as Slack formatting, so it can't create @mentions.
   - The model has no tools and can't take any action.
+- **Connecting Google Calendar safely.**
+  - The link carries a random `state` tied to the Slack user. It works once and expires after 10 minutes. PKCE means a stolen sign-in code can't be used.
+  - `state` alone doesn't prove who is at the browser: someone could send a colleague their own link and end up with that colleague's calendar. So the page shows a code to type into Slack before anything is saved.
+  - Tokens are encrypted with Fernet (from `cryptography`, because Python's standard library has no encryption). The key lives outside the database, so a copy of the database alone is useless.
+  - Google calls use the standard library, so `cryptography` is the only new dependency.
 - **Extra reply styles are written only when asked for.** *Buy time* and *Set a boundary* come from a second AI call on the first click, because the Groq plan in use allows 100 calls a day and most people won't need them.
 - **Fast modal.** Slack's `trigger_id` expires after about 3 seconds, so a "Thinking..." modal opens first and is updated when the AI answers.
 
@@ -133,6 +153,37 @@ Requires Python 3.11+ and a Slack workspace where you can install apps.
 sqlite3 moments.db < metrics.sql
 ```
 
+### Google Calendar setup
+
+Optional. Without these settings Dost hides the feature and opens no port. Do this twice, with a separate Google project for testing and for production.
+
+**1. In [Google Cloud Console](https://console.cloud.google.com)**
+
+1. Create a project, such as "Dost Test" or "Dost".
+2. *APIs & Services* → *Library* → **Google Calendar API** → *Enable*.
+3. *Google Auth Platform* → *Get started*: app name "Dost", your email, audience **External**. Don't choose Personal: it only ever allows your own account and can't be changed later.
+4. *Audience*: leave the status on **Testing** and add the Google address of everyone who will try it under *Test users*.
+5. *Data Access* → *Add or remove scopes*: add only `https://www.googleapis.com/auth/calendar.events.owned.readonly`.
+6. *Clients* → *Create client* → **Web application**, with one *Authorized redirect URI*:
+   - Test copy: `http://localhost:8080/google/callback`
+   - Production: `https://YOUR-DOMAIN.up.railway.app/google/callback` (from step 3 below)
+7. Copy the client ID and secret straight into `.env` or Railway.
+
+**2. Test copy, in `.env`**
+
+1. Fill in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and keep the `GOOGLE_REDIRECT_URI` from `.env.example`.
+2. Generate `GOOGLE_TOKEN_KEY`:
+   ```bash
+   .venv/Scripts/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   ```
+3. Don't set `PORT`. Dost then listens on this computer only, so sign in to Google in a browser on the same computer.
+
+**3. Production, on Railway**
+
+1. Service → *Settings* → *Networking* → *Generate Domain*, with target port `8080`.
+2. Service → *Variables*: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (the production address above), a new `GOOGLE_TOKEN_KEY` (not the test one), and `PORT=8080`.
+3. Keep a copy of the key in a password manager. If it's lost or changed, everyone has to reconnect, and should remove the old access at https://myaccount.google.com/connections.
+
 ## Hosting
 
 Dost runs on [Railway](https://railway.com) as one always-on service, built from the `main` branch on GitHub.
@@ -140,10 +191,11 @@ Dost runs on [Railway](https://railway.com) as one always-on service, built from
 - **Deploys:** every push to `main` deploys to production, so work happens on branches.
 - **One copy only:** Railway doesn't allow replicas on a service with a volume, and a redeploy stops the old copy before starting the new one. Slack never sees two connections, and the hourly job never runs twice.
 - **Data:** SQLite on a persistent volume mounted at `/data` (`DATABASE_PATH=/data/moments.db`), so it survives redeploys. New columns are added when the bot starts.
-- **Secrets:** the Slack tokens and the Groq key are Railway environment variables, never in the repo.
+- **Secrets:** the Slack tokens, the Groq key, the Google client secret and the token encryption key are Railway environment variables, never in the repo.
 - **Python version:** pinned to 3.11 by `.python-version`.
 - **If it crashes:** Railway restarts it (on failure, up to 10 times on the current plan). Check-ins already scheduled still arrive, because Slack holds them.
-- **No public URL:** Socket Mode connects out to Slack, so there's no web server or open port.
+- **Public URL only for Google:** Socket Mode connects out to Slack, so Slack needs no web server or open port. If Google Calendar is set up, the same process also answers one address, `/google/callback`, and returns 404 or an error for everything else.
+- **Request logs:** Google puts its one-time sign-in code in the callback address, and Railway records request paths. Dost never logs it, and the code is useless without the client secret and the PKCE value.
 
 ## Testing
 
@@ -163,6 +215,7 @@ The pytest suite covers:
 - switching reply styles without losing typed text, and what happens when a style fails or doesn't fit
 - prompt-tag stripping, error handling with no text in the logs
 - running the metric queries on known rows
+- Google Calendar, with Google mocked: connecting, a wrong, reused or expired link, the confirmation code, the callback page, the picker, that events you don't pick are never stored or logged, revoked access, a lost key, disconnecting and *Delete everything*
 
 **AI evaluation:** `eval/run_eval.py` uses 15 invented messages: rude, vague, harmless, prompt injection, safety, and one indirect safety case. The script only records outputs (in `eval/results.md`). I judged them by hand.
 
@@ -185,6 +238,9 @@ This is one run of 15 invented messages judged by one person, so it shows how th
 - **Workplace support contacts are sample data.** Replace them in `support.json`.
 - **Single process with SQLite and an in-process hourly thread.** That's fine for one workspace and a pilot. Multiple workspaces would need OAuth installation storage and a proper job runner.
 - **Auto-pause runs at most hourly,** and only while the bot is running.
+- **Google Calendar is in Google's Testing mode.** Only test users added by hand (up to 100) can connect, they see a warning that Google hasn't verified the app, and they have to reconnect every 7 days. A company's Google admin may block it. A public launch needs Google's verification.
+- **No calendar sync.** If an event moves or is cancelled after you've made a moment from it, the moment stays as it was. Edit or delete it on the Home tab.
+- **The picker covers your main calendar only,** up to 50 events. It can include meetings you've declined, because leaving them out would mean reading guest lists.
 - **English only.**
 - **Check-ins can land on a weekend.** The bot doesn't know your timezone, so it can't tell when it's Saturday for you.
 
@@ -194,7 +250,7 @@ This is one run of 15 invented messages judged by one person, so it shows how th
 
 **Product decisions.** The four rules at the top decided what went in. They also decided what stayed out: free-text chat, reading channels, kudos, quiet hours, a manager dashboard and mood scores.
 
-**Permissions as a feature.** Two bot scopes run everything: check-ins, the Home tab, modals, shortcuts and `/dost`. Four tempting scopes were left out. The cost: delivery is inferred rather than confirmed, and the bot can't know your timezone.
+**Permissions as a feature.** Two bot scopes run everything on Slack: check-ins, the Home tab, modals, shortcuts and `/dost`. Google Calendar is a separate, optional permission that you give to Google, not Slack. Four tempting scopes were left out. The cost: delivery is inferred rather than confirmed, and the bot can't know your timezone.
 
 **Safety and AI.** AI is used in two places only, *Talk this through* and *How might this land?*, and only when you ask. Check-ins, replies and safety messages are all prewritten, so every word there was chosen, not generated. Text is checked before it goes to the AI, and the AI's answer is checked before you see it. The evaluation showed the limit of that: keywords miss indirect distress.
 

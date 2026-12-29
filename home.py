@@ -435,6 +435,8 @@ def privacy_modal():
                 "- Which check-in buttons you tap\n"
                 "- What Slack sends with every tap or command, such as your username and the channel "
                 "you're in. I don't use or save those\n"
+                "- A message you choose with *Check in on me*. It fills in the name of the moment, which you can change, "
+                "and nothing is saved until you save the form\n"
                 "- A message you choose with *Talk this through*, or a draft you paste into *How might this "
                 "land?*. It is sent to Groq, an AI provider, to write a reply, and I never save it\n"
                 "- If you connect Google Calendar: titles and start times on your main calendar for the next 7 days, "

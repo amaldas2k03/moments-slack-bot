@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import textwrap
 import threading
 import time
 
@@ -67,6 +68,9 @@ def open_minute(ack, body, client):
 
 # --- Add or edit a moment ---
 
+MAX_TITLE = 80  # of a message, when it becomes the name of a moment; people can type up to 150
+
+
 def moment_view(user_id, form=None, moment=None):
     """The moment form: as filled in so far (form), for editing (moment), or empty."""
     usual, now = moments.usual_minutes(user_id), int(time.time())
@@ -80,6 +84,19 @@ def open_add_moment(ack, body, client, context):
     ack()
     # context.user_id because commands and buttons put the user in different places in body.
     client.views_open(trigger_id=body["trigger_id"], view=moment_view(context.user_id))
+
+
+@app.shortcut("check_in_message")
+def on_check_in_message(ack, shortcut, client):
+    """Check in on me, from a message: the same form with the message as the name. Nothing is saved until they save it."""
+    ack()
+    user_id, message = shortcut["user"]["id"], messages.plain(shortcut["message"].get("text", ""))
+    if safety.is_risky(message):
+        view = home.safety_modal(someone_else=True)
+    else:
+        title = message if len(message) <= MAX_TITLE else textwrap.wrap(message, MAX_TITLE - 3)[0] + "..."
+        view = moment_view(user_id, {**home.new_form(moments.usual_minutes(user_id), int(time.time())), "title": title})
+    client.views_open(trigger_id=shortcut["trigger_id"], view=view)
 
 
 @app.action("edit_moment")

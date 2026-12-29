@@ -160,7 +160,7 @@ def home_view(upcoming, paused, past=(), looking_back=()):
         # A stopped moment can't be edited: saving it would start its check-ins again.
         stopped = "\n_Check-ins stopped_" if m["stopped"] else ""
         edit = [] if stopped else [button("Change", "edit_moment", str(m["id"]))]
-        feeling = f"{FEELING_EMOJI[m['feeling']]} {FEELINGS[m['feeling']].lower()}"
+        feeling = f"{FEELING_EMOJI.get(m['feeling'], '')} {FEELINGS[m['feeling']].lower()}".strip()
         next_up = next_messages(m)
         blocks += [
             section(f"*{escape(m['title'])}*\n{slack_time(m['at'])}. You said: {feeling}{stopped}"),

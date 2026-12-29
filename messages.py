@@ -8,10 +8,9 @@ FEELINGS = {
 }
 
 FEELING_EMOJI = {
-    "excited": ":star-struck:",
     "nervous": ":grimacing:",
     "unsure": ":thinking_face:",
-    "dreading": ":cold_sweat:",
+    "dreading": ":persevere:",
 }
 
 BEFORE = {

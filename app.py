@@ -113,10 +113,10 @@ def submit_moment(ack, body, view, client):
     user_id = body["user"]["id"]
     form = home.read_form(view)
     title, at = form["title"].strip(), form["at"]
-    title_block, editing = home.title_block(form), form["id"]
+    editing = form["id"]
 
     if not title:
-        return ack(response_action="errors", errors={title_block: "Give it a short name."})
+        return ack(response_action="errors", errors={"title": "Give it a short name."})
     if safety.is_risky(title):
         return ack(response_action="update", view=home.safety_modal())  # nothing is saved
     error = moments.validate(user_id, at, ignore_id=editing, after_minutes=form["after"])

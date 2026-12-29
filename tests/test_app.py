@@ -92,13 +92,13 @@ def test_tell_a_colleague_shows_a_link_and_posts_nothing(app):
 AT = 1_900_000_000
 
 
-def filled(title="Demo", at=AT, before=None, after=None, editing=None, feeling="nervous", pick=0, times=False):
+def filled(title="Demo", at=AT, before=None, after=None, editing=None, feeling="nervous", times=False):
     """An open moment form as Slack sends it back."""
     choice = lambda m: {"v": {"selected_option": {"value": str(m or "usual")}}}  # noqa: E731
-    values = {f"title:{pick}": {"value": {"value": title}}, "when": {"moment:when": {"selected_date_time": at}}}
+    values = {"title": {"value": {"value": title}}, "when": {"moment:when": {"selected_date_time": at}}}
     if times:
         values.update(before=choice(before), after=choice(after))
-    kept = {"id": editing, "feeling": feeling, "before": before, "after": after, "times": times, "pick": pick}
+    kept = {"id": editing, "feeling": feeling, "before": before, "after": after, "times": times}
     return {"id": "V1", "private_metadata": json.dumps(kept), "state": {"values": values}}
 
 
@@ -141,16 +141,13 @@ def test_an_edited_title_is_safety_checked(app, client):
     assert moments.upcoming("U1")[0]["title"] == "Demo"
 
 
-def test_an_empty_title_gets_an_error_even_after_a_quick_pick(app, client):
-    assert "title:1" in submit(app, client, title="  ", pick=1)["errors"]
+def test_an_empty_title_gets_an_error(app, client):
+    assert "title" in submit(app, client, title="  ")["errors"]
 
 
-def test_quick_pick_fills_the_title_and_keeps_the_rest(app, client):
-    view = tap(app, filled(title="half typed", feeling="ready"), "moment:pick:2", "Interview")
-    [title] = [b for b in flat(view) if b.get("block_id") == "title:1"]  # a new id, or Slack keeps the old text
-    assert title["element"]["initial_value"] == "Interview"
-    assert f'"initial_date_time": {AT}' in json.dumps(view)
-    assert json.loads(view["private_metadata"])["feeling"] == "ready"
+def test_a_tap_keeps_what_was_typed(app, client):
+    dump = json.dumps(tap(app, filled(title="half typed"), "moment:feeling:ready", "ready"))
+    assert '"initial_value": "half typed"' in dump and f'"initial_date_time": {AT}' in dump
 
 
 def test_tapping_a_feeling_selects_it_and_tapping_again_clears_it(app, client):

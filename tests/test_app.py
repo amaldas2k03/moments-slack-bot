@@ -393,6 +393,35 @@ def test_a_good_message_is_shown_ready_to_copy(app, monkeypatch):
     assert "submit" not in view
 
 
+# --- Take a minute ---
+
+def test_the_steps_open_first_and_the_gif_follows(app, monkeypatch):
+    monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "dost.example")
+    client = MagicMock()
+    app.open_minute(MagicMock(), {"trigger_id": "T"}, client)
+    first, then = client.views_open.call_args.kwargs["view"], client.views_update.call_args.kwargs["view"]
+    assert "in for 4 seconds, then out for 6" in json.dumps(first) and "breathe.gif" not in json.dumps(first)
+    assert [b["image_url"] for b in then["blocks"] if b["type"] == "image"] == ["https://dost.example/breathe.gif"]
+
+
+def test_without_a_public_address_or_if_slack_cannot_load_it_the_steps_stay(app, monkeypatch):
+    client = MagicMock()
+    app.open_minute(MagicMock(), {"trigger_id": "T"}, client)
+    client.views_update.assert_not_called()
+    monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "dost.example")
+    client.views_update.side_effect = app.SlackApiError("no", {"error": "invalid_arguments"})
+    app.open_minute(MagicMock(), {"trigger_id": "T"}, client)  # doesn't raise
+
+
+def test_look_around_replaces_breathing(app, monkeypatch):
+    monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "dost.example")
+    client = MagicMock()
+    app.on_minute_choice(MagicMock(), {"view": {"id": "V1"}}, {"action_id": "minute:around"}, client)
+    dump = json.dumps(client.views_update.call_args.kwargs["view"])
+    client.views_update.assert_called_once()
+    assert "5 things you can see" in dump and "Find support" in dump and "breathe.gif" not in dump
+
+
 # --- Talk this through ---
 
 FOUND = {"time": "Seen this, will come back to it.", "boundary": "Happy to help tomorrow."}

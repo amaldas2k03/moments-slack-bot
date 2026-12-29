@@ -28,7 +28,7 @@ That led to four product rules:
 | **Auto-pause** | Hourly. If your last two "after" check-ins each went 24 hours with no tap, check-ins pause and you get one message saying so. |
 | **Talk this through** (message shortcut) | Safety check first, then what the message is saying in plain words, and a choice of how to respond: *Calm and direct*, *Buy time* or *Set a boundary*, each with a reply from Groq to copy. *Write my own* shows a text box instead, with an optional *Check how it sounds*. Nothing is saved or logged. |
 | **How might this land?** (global shortcut, or *Check a message* on the Home tab) | Paste a message you're about to send. Dost either says it sounds good and shows it ready to copy, or says how it may come across and suggests a kinder version, and you can change yours and check again. Same safety checks and privacy as *Talk this through*. |
-| **I need a minute** (global shortcut, `/dost minute`, or *Take a minute* on the Home tab) | A one-minute breathing and grounding guide with a *Find support* button. Fixed text, no AI, nothing saved. |
+| **I need a minute** (global shortcut, `/dost minute`, or *Take a minute* on the Home tab) | *Breathe* shows a GIF to breathe along with (in for 4 seconds, out for 6), and *Look around* is a short grounding exercise. *Find support* is on both. Fixed text, no AI, nothing saved. The GIF needs a public address (see Hosting); without one, people see the written steps. |
 | **`/dost`** | `add` opens *Add a moment*, `minute` opens *I need a minute*, and anything else shows private help. |
 | **Welcome DM** | One short message the first time you open the Messages tab, unless you've already added a moment. |
 | **App Home** | Upcoming moments with how you said you felt, when Dost will message you, and *Change* and *Remove* buttons (each stays until its "after" check-in is due), your last 5 moments and how they went, *Looking back* (such as "Of 5 things you were nervous about, 4 went okay or well"), how it works and other ways it can help, pause/resume, *Settings* (your usual check-in times, and Delete everything with confirmation), *Tell a colleague* (text to copy and send yourself; the bot never posts it), Find support, and "What I can and can't see". |
@@ -89,6 +89,7 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
                          ├── home.py (App Home + modals, support.json)
                          ├── safety.py (keyword check)
                          ├── llm.py ── Groq API
+                         ├── web.py (breathing GIF, Google's callback page)
                          └── gcal.py ── Google Calendar API (optional)
 ```
 
@@ -101,7 +102,8 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
 | `safety.py` | Self-harm patterns, all in one file, with their limits documented at the top. |
 | `llm.py` | *Talk this through* and *How might this land?*: safety check, then Groq, with the message wrapped as untrusted data, then a safety check on the reply. |
 | `db.py` | Schema (`users`, `moments`, `checkins`, `events`) and a small migration that adds new columns to an existing database. |
-| `gcal.py` | The optional Google Calendar connection: sign-in, the callback page, encrypted token storage, listing events and revoking. |
+| `web.py` | The two public addresses: the breathing GIF and Google's callback page. |
+| `gcal.py` | The optional Google Calendar connection: sign-in, encrypted token storage, listing events and revoking. |
 | `metrics.sql` | The three product metrics. |
 | `eval/run_eval.py` | Runs 15 invented messages through *Talk this through* and writes `eval/results.md` for review by hand. |
 
@@ -157,7 +159,7 @@ sqlite3 moments.db < metrics.sql
 
 ### Google Calendar setup
 
-Optional. Without these settings Dost hides the feature and opens no port. Do this twice, with a separate Google project for testing and for production.
+Optional. Without these settings Dost hides the feature. Do this twice, with a separate Google project for testing and for production.
 
 **1. In [Google Cloud Console](https://console.cloud.google.com)**
 
@@ -196,7 +198,7 @@ Dost runs on [Railway](https://railway.com) as one always-on service, built from
 - **Secrets:** the Slack tokens, the Groq key, the Google client secret and the token encryption key are Railway environment variables, never in the repo.
 - **Python version:** pinned to 3.11 by `.python-version`.
 - **If it crashes:** Railway restarts it (on failure, up to 10 times on the current plan). Check-ins already scheduled still arrive, because Slack holds them.
-- **Public URL only for Google:** Socket Mode connects out to Slack, so Slack needs no web server or open port. If Google Calendar is set up, the same process also answers one address, `/google/callback`, and returns 404 or an error for everything else.
+- **Public URL, optional:** Socket Mode connects out to Slack, so Slack needs no web server or open port. A public domain (*Settings* → *Networking* → *Generate Domain*, then redeploy) is only for two addresses: `/breathe.gif`, the breathing guide, which Slack loads from a link, and `/google/callback`, if Google Calendar is set up. Everything else returns 404. Without a domain or Google Calendar, Dost opens no port.
 - **Request logs:** Google puts its one-time sign-in code in the callback address, and Railway records request paths. Dost never logs it, and the code is useless without the client secret and the PKCE value.
 
 ## Testing
@@ -218,6 +220,7 @@ The pytest suite covers:
 - switching reply styles without losing typed text, and what happens when a style fails or doesn't fit
 - prompt-tag stripping, error handling with no text in the logs
 - running the metric queries on known rows
+- *I need a minute*: the GIF, and the written steps when it can't load
 - Google Calendar, with Google mocked: connecting, a wrong, reused or expired link, the confirmation code, the callback page, the picker, that events you don't pick are never stored or logged, revoked access, a lost key, disconnecting and *Delete everything*
 
 **AI evaluation:** `eval/run_eval.py` uses 15 invented messages: rude, vague, harmless, prompt injection, safety, and one indirect safety case. The script only records outputs (in `eval/results.md`). I judged them by hand.

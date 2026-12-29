@@ -19,6 +19,7 @@ from test_app import app  # noqa: F401  (fixture)
 
 import db
 import gcal
+import web
 import home
 import moments
 
@@ -165,16 +166,18 @@ def test_failed_exchange_connects_nothing_and_logs_no_secrets(app, google, caplo
 
 # --- the callback server ---
 
-def test_server_answers_only_the_callback_and_never_logs_the_url(capfd, caplog):
+def test_server_answers_only_its_own_pages_and_never_logs_the_url(capfd, caplog):
     state = parse_qs(urlsplit(gcal.start("U1")).query)["state"][0]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), gcal.Callback)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), web.Pages)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
     try:
         with urlopen(f"{base}/google/callback?state={state}&code=SECRET") as page:
             assert "Your code is" in page.read().decode()
             assert page.headers["Cache-Control"] == "no-store"
-        for path in ("/", "/moments.db", "/google/callback/x"):
+        with urlopen(base + "/breathe.gif") as gif:
+            assert gif.headers["Content-Type"] == "image/gif" and gif.read(6) == b"GIF89a"
+        for path in ("/", "/assets/breathe.gif", "/moments.db", "/google/callback/x"):
             with pytest.raises(HTTPError) as error:
                 urlopen(base + path)
             assert error.value.code == 404

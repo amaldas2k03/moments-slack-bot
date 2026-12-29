@@ -38,7 +38,6 @@ def test_log_event():
 
 
 def test_home_view_says_hello():
-    view = home.home_view("U1", [], paused=False)
+    view = home.home_view([], paused=False)
     assert view["type"] == "home"
-    assert "Hello <@U1>" in view["blocks"][0]["text"]["text"]
     assert "I'm Dost" in view["blocks"][0]["text"]["text"]

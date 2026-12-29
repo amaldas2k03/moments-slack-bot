@@ -7,6 +7,13 @@ FEELINGS = {
     "dreading": "Dreading it",
 }
 
+FEELING_EMOJI = {
+    "excited": ":star-struck:",
+    "nervous": ":grimacing:",
+    "unsure": ":thinking_face:",
+    "dreading": ":cold_sweat:",
+}
+
 BEFORE = {
     "excited": "*{title}* is {when}. Hope it's as good as you're expecting!",
     "nervous": "*{title}* is {when}. Nerves often just mean it matters to you.",
@@ -99,6 +106,11 @@ def escape(text):
 def slack_time(ts, fallback="soon"):
     # Slack renders this in each reader's own timezone, so we never need the users:read scope.
     return f"<!date^{ts}^{{date_short_pretty}} at {{time}}|{fallback}>"
+
+
+def slack_clock(ts):
+    """Just the time, for when the day is already on screen."""
+    return f"<!date^{ts}^{{time}}|soon>"
 
 
 def checkin_text(kind, feeling, title, at):

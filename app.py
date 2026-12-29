@@ -24,7 +24,7 @@ app = App(token=os.environ["SLACK_BOT_TOKEN"])
 
 
 def publish_home(client, user_id):
-    view = home.home_view(user_id, moments.upcoming(user_id), moments.is_paused(user_id),
+    view = home.home_view(moments.upcoming(user_id), moments.is_paused(user_id),
                           moments.past(user_id), moments.looking_back(user_id))
     client.views_publish(user_id=user_id, view=view)
 

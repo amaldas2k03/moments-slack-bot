@@ -90,13 +90,6 @@ AUTO_PAUSED = (
 
 EXAMPLES = "• Presenting at the team review\n• An appraisal with my manager\n• First day on a new project"
 
-MORE_HELP = (
-    "• *Did a message sting?* Hover over it, click *⋮*, then *Talk this through*.\n"
-    "• *About to send something tricky?* Click *+* by the message box, then *How might this land?*\n"
-    "• *Need a breather?* Type `/dost minute` anywhere.\n"
-    "• *Something else coming up?* Type `/dost add` anywhere."
-)
-
 WELCOME = (
     "Hi, I'm Dost, a bot. :wave: Got something big coming up at work? Tell me about it. I'll message you right "
     "before it starts and ask how it went afterward. Only you see these messages."
@@ -109,7 +102,7 @@ HELP = (
     "• `/dost minute` - take a minute to breathe\n"
     "• `/dost help` - show this message\n"
     "• *⋮* on any message → *Talk this through* - get a calm reading and a draft reply\n"
-    "• *+* → *How might this land?* - check your own draft before you send it\n\n"
+    "• My Home tab → *Check a message* - see how your own draft might land before you send it\n\n"
     "Only you can see this."
 )
 

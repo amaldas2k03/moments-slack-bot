@@ -91,13 +91,14 @@ def test_tell_a_colleague_shows_a_link_and_posts_nothing(app):
 AT = 1_900_000_000
 
 
-def filled(title="Demo", at=AT, before=None, after=None, editing=None, feeling="nervous", pick=0, times=False):
+def filled(title="Demo", at=AT, before=None, after=None, editing=None, feeling="nervous", times=False):
     """An open moment form as Slack sends it back."""
     choice = lambda m: {"v": {"selected_option": {"value": str(m or "usual")}}}  # noqa: E731
-    values = {f"title:{pick}": {"value": {"value": title}}, "when": {"moment:when": {"selected_date_time": at}}}
+    values = {"title": {"value": {"value": title}}, "when": {"moment:when": {"selected_date_time": at}},
+              "feeling": {"moment:feeling": {"selected_option": feeling and {"value": feeling}}}}
     if times:
         values.update(before=choice(before), after=choice(after))
-    kept = {"id": editing, "feeling": feeling, "before": before, "after": after, "times": times, "pick": pick}
+    kept = {"id": editing, "before": before, "after": after, "times": times}
     return {"id": "V1", "private_metadata": json.dumps(kept), "state": {"values": values}}
 
 
@@ -140,30 +141,29 @@ def test_an_edited_title_is_safety_checked(app, client):
     assert moments.upcoming("U1")[0]["title"] == "Demo"
 
 
-def test_errors_point_at_the_title_block_even_after_a_quick_pick(app, client):
-    assert "title:1" in submit(app, client, title="  ", pick=1)["errors"]
+def test_an_empty_title_gets_an_error(app, client):
+    assert "title" in submit(app, client, title="  ")["errors"]
 
 
-def test_quick_pick_fills_the_title_and_keeps_the_rest(app, client):
-    view = tap(app, filled(title="half typed", feeling="ready"), "moment:pick:2", "Interview")
-    title = next(b for b in view["blocks"] if b.get("block_id", "").startswith("title"))
-    assert title["element"]["initial_value"] == "Interview"
-    assert title["block_id"] == "title:1"  # or Slack would keep showing the old text
-    dump = json.dumps(view)
-    assert f'"initial_date_time": {AT}' in dump and json.loads(view["private_metadata"])["feeling"] == "ready"
+def test_a_choice_keeps_everything_else(app, client):
+    dump = json.dumps(tap(app, filled(title="half typed", feeling="ready"), "moment:when"))
+    assert "half typed" in dump and f'"initial_date_time": {AT}' in dump
+    assert '"initial_option": {"text": {"type": "plain_text", "text": ":muscle: Ready"' in dump
 
 
-def test_tapping_a_feeling_selects_it_and_tapping_again_clears_it(app, client):
-    def chosen(view):
-        [chips] = [b for b in view["blocks"] if b.get("label") == "Feelings"]
-        return [b["value"] for b in chips["rows"][0]["items"][0]["block"]["elements"] if b.get("style") == "primary"]
-    view = tap(app, filled(feeling="none"), "moment:feeling:dreading", "dreading")
-    assert chosen(view) == ["dreading"]
-    assert chosen(tap(app, filled(feeling="dreading"), "moment:feeling:dreading", "dreading")) == []
+def test_the_feeling_is_optional(app, client):
+    for i, nothing in enumerate((None, "none")):
+        assert submit(app, client, at=AT + i * 2 * 86400, feeling=nothing) == {}
+    assert {m["feeling"] for m in moments.upcoming("U1")} == {"none"}
+
+
+def test_the_form_has_no_button_rows(app, client):
+    # Slack adds gaps, indents and a grid to them, and a loading spinner can wrap the last button.
+    assert not {b["type"] for b in tap(app, filled(), "moment:times")["blocks"]} & {"actions", "layout"}
 
 
 def test_the_preview_is_what_actually_gets_sent(app, client):
-    for i, feeling in enumerate(["none", *home.FEELING_CHIPS]):
+    for i, feeling in enumerate(["none", *home.FEELING_CHOICES]):
         at = AT + i * 2 * 86400
         shown = json.dumps(tap(app, filled(at=at, feeling=feeling, before=10, after=120), "moment:when"))
         client.chat_scheduleMessage.reset_mock()
@@ -200,8 +200,9 @@ def test_the_form_opens_with_a_time_that_leaves_room_for_the_first_message(app, 
 def test_editing_keeps_an_old_feeling_and_its_timings(app, client):
     submit(app, client, feeling="excited", before=10, after=30)
     moment = moments.get("U1", moments.upcoming("U1")[0]["id"])
-    kept = json.loads(app.moment_view("U1", moment=moment)["private_metadata"])
-    assert (kept["feeling"], kept["before"], kept["after"]) == ("excited", 10, 30)
+    view = app.moment_view("U1", moment=moment)
+    kept = json.loads(view["private_metadata"])
+    assert (kept["before"], kept["after"]) == (10, 30) and ":star-struck: Excited" in json.dumps(view)
 
 
 def test_the_form_fits_slacks_limits(app, client):
@@ -216,6 +217,15 @@ def test_settings_form_saves_the_choices(app):
     app.submit_settings(MagicMock(), {"user": {"id": "U1"}},
                         {"state": {"values": {"before": choice("10"), "after": choice("default")}}})
     assert moments.settings("U1") == (10, None)
+
+
+def test_deleting_everything_updates_the_home_tab_and_says_so(app, client):
+    submit(app, client)
+    slack = MagicMock()
+    app.on_delete_everything(MagicMock(), {"user": {"id": "U1"}, "view": {"id": "V1", "type": "modal"}}, slack)
+    assert moments.upcoming("U1") == []
+    slack.views_publish.assert_called_once()
+    assert "is deleted" in json.dumps(slack.views_update.call_args.kwargs["view"])
 
 
 # --- How might this land? ---

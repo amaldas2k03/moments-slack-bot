@@ -59,7 +59,7 @@ def on_dost(ack, body, client, context):
 # --- I need a minute ---
 
 @app.shortcut("need_a_minute")
-@app.action("breathe")  # the button on "before" check-ins
+@app.action("breathe")  # the button on "before" check-ins and the Home tab
 def open_minute(ack, body, client):
     ack()  # not logged, same as Find support
     client.views_open(trigger_id=body["trigger_id"], view=home.minute_modal())
@@ -94,9 +94,11 @@ def on_edit_moment(ack, body, action, client):
 
 @app.action(re.compile(r"^moment:"))
 def on_moment_form(ack, body, action, client):
-    """Any tap or date change in the form: draw it again so the preview matches."""
+    """Any choice in the form: draw it again so the preview matches."""
     ack()
-    form = home.tap_form(home.read_form(body["view"]), action)
+    form = home.read_form(body["view"])
+    if action["action_id"] == "moment:times":
+        form["times"] = True
     client.views_update(view_id=body["view"]["id"], view=moment_view(body["user"]["id"], form))
 
 
@@ -113,10 +115,10 @@ def submit_moment(ack, body, view, client):
     user_id = body["user"]["id"]
     form = home.read_form(view)
     title, at = form["title"].strip(), form["at"]
-    title_block, editing = home.title_block(form), form["id"]
+    editing = form["id"]
 
     if not title:
-        return ack(response_action="errors", errors={title_block: "Give it a short name."})
+        return ack(response_action="errors", errors={"title": "Give it a short name."})
     if safety.is_risky(title):
         return ack(response_action="update", view=home.safety_modal())  # nothing is saved
     error = moments.validate(user_id, at, ignore_id=editing, after_minutes=form["after"])
@@ -254,11 +256,11 @@ def on_delete_everything(ack, body, client):
     ack()  # Slack's confirm dialog has already asked "are you sure?"
     user_id = body["user"]["id"]
     try:
-        if gcal.connected(user_id):
-            disconnect_calendar(body, client)
-    finally:  # a problem with a modal must not stop the deletion
-        gcal.disconnect(user_id)  # does nothing if that worked; also drops a half-finished connection
+        revoked = gcal.disconnect(user_id)  # also drops a half-finished connection
+    finally:  # nothing about Google may stop the deletion
         moments.delete_everything(client, user_id)
+    if body.get("view", {}).get("type") == "modal":  # a Home tab drawn before this moved to Settings has no modal
+        client.views_update(view_id=body["view"]["id"], view=home.deleted_modal(revoked))
     publish_home(client, body["user"]["id"])
 
 
@@ -315,6 +317,7 @@ def on_more_styles(ack, body, action, client):
 # --- How might this land? Also the "Check how this sounds" button on Talk this through. ---
 
 @app.shortcut("check_draft")
+@app.action("check_draft")  # the button on the Home tab
 def open_check_draft(ack, body, client):
     ack()
     client.views_open(trigger_id=body["trigger_id"], view=home.draft_modal())

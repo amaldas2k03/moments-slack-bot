@@ -19,7 +19,6 @@ from test_app import app  # noqa: F401  (fixture)
 import db
 import gcal
 import home
-import messages
 import moments
 
 NOW = 1_800_000_000
@@ -220,10 +219,10 @@ def test_only_the_picked_event_is_saved_and_only_after_save(app, google, caplog)
     assert database() == before and "Picked" not in caplog.text and "Private" not in caplog.text
     form = client.views_update.call_args.kwargs["view"]
     fields = {b["block_id"]: b["element"] for b in form["blocks"] if b["type"] == "input"}
-    assert fields["title:0"]["initial_value"] == "Picked one"
+    assert fields["title"]["initial_value"] == "Picked one"
     assert fields["when"]["initial_date_time"] == NOW + 86400
     kept = json.loads(form["private_metadata"])
-    assert kept["id"] is None and kept["feeling"] == messages.NO_FEELING  # a new moment; the feeling is still yours
+    assert kept["id"] is None and "initial_option" not in fields["feeling"]  # a new moment; the feeling is still yours
     assert form["callback_id"] == "add_moment"  # so submitting it runs the usual checks
 
 
@@ -259,6 +258,7 @@ def test_a_temporary_problem_keeps_the_connection(app, google, error):  # noqa: 
 # --- disconnecting ---
 
 BODY = {"user": {"id": "U1"}, "trigger_id": "T"}
+IN_SETTINGS = {**BODY, "view": {"id": "V1", "type": "modal"}}
 
 
 def test_disconnect_revokes_and_deletes_but_keeps_moments(app, google):  # noqa: F811
@@ -287,26 +287,42 @@ def test_the_token_goes_even_if_google_cannot_confirm(app, google, error, messag
 
 def test_delete_everything_revokes_too(app, google):  # noqa: F811
     connect()
-    app.on_delete_everything(MagicMock(), BODY, MagicMock())
+    app.on_delete_everything(MagicMock(), IN_SETTINGS, MagicMock())
     assert google.urls().count(gcal.REVOKE_URL) == 1
     assert "U1" not in database()
 
 
-def test_delete_everything_still_works_if_slack_cannot_open_the_modal(app, google):  # noqa: F811
+def test_delete_everything_still_works_if_slack_cannot_update_the_modal(app, google):  # noqa: F811
     connect()
     client = MagicMock()
-    client.views_open.side_effect = RuntimeError
+    client.views_update.side_effect = RuntimeError
     with pytest.raises(RuntimeError):
-        app.on_delete_everything(MagicMock(), BODY, client)
+        app.on_delete_everything(MagicMock(), IN_SETTINGS, client)
     assert gcal.REVOKE_URL in google.urls() and "U1" not in database()
 
 
 def test_delete_everything_drops_a_half_finished_connection(app, google):  # noqa: F811
     sign_in()
     client = MagicMock()
-    app.on_delete_everything(MagicMock(), BODY, client)
+    app.on_delete_everything(MagicMock(), IN_SETTINGS, client)
     client.views_open.assert_not_called()
     assert not gcal.finish("U1") and google.requests == []
+
+
+def test_delete_everything_says_if_google_could_not_confirm(app, google):  # noqa: F811
+    connect()
+    google.fail[gcal.REVOKE_URL] = URLError("down")
+    client = MagicMock()
+    app.on_delete_everything(MagicMock(), IN_SETTINGS, client)
+    assert "myaccount.google.com" in view_of(client.views_update) and "U1" not in database()
+
+
+def test_delete_everything_from_an_old_home_tab_still_works(app, google):  # noqa: F811
+    connect()
+    client = MagicMock()
+    app.on_delete_everything(MagicMock(), {**BODY, "view": {"id": "V1", "type": "home"}}, client)
+    client.views_update.assert_not_called()
+    assert "U1" not in database()
 
 
 # --- optional ---
@@ -320,6 +336,8 @@ def test_without_google_settings_home_is_unchanged(app, monkeypatch):  # noqa: F
 
 
 def test_confirm_text_fits_slacks_300_characters():
-    confirms = [b["confirm"] for block in home.home_view([], False, calendar="connected")["blocks"]
-                for b in block.get("elements", []) if "confirm" in b]
+    blocks = [*home.home_view([], False, calendar="connected")["blocks"],
+              *home.settings_modal((None, None), (15, 60))["blocks"]]
+    confirms = [b["confirm"] for block in blocks
+                for b in [*block.get("elements", []), block.get("accessory", {})] if "confirm" in b]
     assert len(confirms) == 2 and all(len(c["text"]["text"]) <= 300 for c in confirms)

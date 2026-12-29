@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, MORE_HELP, NO_FEELING, WELCOME, WELCOME_NOTE, escape,
-                      preview, slack_clock, slack_time)
+from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, NO_FEELING, WELCOME, WELCOME_NOTE, escape, preview,
+                      slack_clock, slack_time)
 
 SUPPORT = json.loads((Path(__file__).parent / "support.json").read_text(encoding="utf-8"))
 
@@ -34,12 +34,6 @@ def confirm(title, body, yes):
     return {"title": text(title), "text": text(body), "confirm": text(yes), "deny": text("Cancel"), "style": "danger"}
 
 
-def chips(label, buttons):
-    """Buttons side by side at their own width. On its own, an actions block in a modal stretches them into a grid."""
-    return {"type": "layout", "label": label, "rows": [
-        {"items": [{"horizontal_alignment": "start", "block": {"type": "actions", "elements": buttons}}]}]}
-
-
 def welcome_blocks():
     return [
         section(WELCOME),
@@ -60,8 +54,7 @@ def field(block_id, label, element):
     return {"type": "input", "block_id": block_id, "label": text(label), "element": element}
 
 
-QUICK_PICKS = ["Presentation", "1:1", "Interview", "Tough talk", "Deadline"]
-FEELING_CHIPS = {"nervous": "Nervous", "dreading": "Dreading", "unsure": "Unsure", "ready": "Ready",
+FEELING_CHOICES = {"nervous": "Nervous", "dreading": "Dreading", "unsure": "Unsure", "ready": "Ready",
                  "excited": "Excited"}
 BEFORE_CHOICES = {"10": "10 minutes", "15": "15 minutes", "30": "30 minutes", "60": "1 hour"}
 AFTER_CHOICES = {"30": "30 minutes", "60": "1 hour", "120": "2 hours"}
@@ -72,41 +65,26 @@ def new_form(usual, now, moment=None):
     """What the moment form starts with. usual: this person's (before, after) minutes. moment: the one to edit."""
     if moment:
         return {"id": moment["id"], "title": moment["title"], "at": moment["at"], "feeling": moment["feeling"],
-                "before": moment["before_minutes"], "after": moment["after_minutes"], "times": False, "pick": 0}
+                "before": moment["before_minutes"], "after": moment["after_minutes"], "times": False}
     # The next half hour that still leaves room for the "before" message.
     at = -(-(now + usual[0] * 60 + 60) // HALF_HOUR) * HALF_HOUR
     return {"id": None, "title": "", "at": at, "feeling": NO_FEELING, "before": None, "after": None,
-            "times": False, "pick": 0}
+            "times": False}
 
 
 def read_form(view):
-    """The form as it stands: private_metadata holds what was tapped, state holds what was typed or picked."""
+    """The form as it stands: private_metadata holds what isn't on screen, state holds what was typed or picked."""
     form = json.loads(view["private_metadata"])
     typed = {block_id: next(iter(fields.values())) for block_id, fields in view["state"]["values"].items()}
-    form["title"] = typed[title_block(form)].get("value") or ""
+    form["title"] = typed["title"].get("value") or ""
+    feeling = typed["feeling"].get("selected_option")
+    form["feeling"] = feeling["value"] if feeling else NO_FEELING
     form["at"] = typed["when"].get("selected_date_time")
     for key in ("before", "after"):
         if key in typed:  # only there once "Change times" has been tapped
             chosen = typed[key]["selected_option"]["value"]
             form[key] = int(chosen) if chosen.isdigit() else None
     return form
-
-
-def tap_form(form, action):
-    """The form after a tap. Date and time changes need nothing here: read_form has already picked them up."""
-    _, what, *_ = action["action_id"].split(":")
-    if what == "pick":
-        return {**form, "title": action["value"], "pick": form["pick"] + 1}
-    if what == "feeling":  # tapping the same one again clears it
-        return {**form, "feeling": NO_FEELING if form["feeling"] == action["value"] else action["value"]}
-    if what == "times":
-        return {**form, "times": True}
-    return form
-
-
-def title_block(form):
-    # Slack keeps what was typed while the block_id stays the same, so each quick pick needs a new one.
-    return f"title:{form['pick']}"
 
 
 def message_preview(form, usual, now, paused):
@@ -129,7 +107,7 @@ def message_preview(form, usual, now, paused):
 def moment_modal(form, usual, now, paused=False, opening=False):
     """Add or edit a moment. It is drawn again on every tap, so the preview always matches the choices."""
     title = {"type": "plain_text_input", "action_id": "value", "max_length": 150,
-             "placeholder": text("e.g. presenting at the team review")}
+             "placeholder": text("e.g. Presenting at the team review")}
     if form["title"]:
         title["initial_value"] = form["title"]
     if opening:
@@ -137,8 +115,10 @@ def moment_modal(form, usual, now, paused=False, opening=False):
     when = {"type": "datetimepicker", "action_id": "moment:when"}
     if form["at"]:
         when["initial_date_time"] = form["at"]
-    feelings = [button(f"{FEELING_EMOJI[key]} {label}", f"moment:feeling:{key}", key,
-                       style="primary" if key == form["feeling"] else None) for key, label in FEELING_CHIPS.items()]
+    feeling = select({**{key: f"{FEELING_EMOJI[key]} {label}" for key, label in FEELING_CHOICES.items()},
+                      NO_FEELING: "Rather not say"},
+                     None if form["feeling"] == NO_FEELING else form["feeling"], "moment:feeling")
+    feeling["placeholder"] = text("Pick a feeling")
     times = []
     if form["times"]:
         for key, label, choices, minutes in (("before", "How long before?", BEFORE_CHOICES, usual[0]),
@@ -146,7 +126,7 @@ def moment_modal(form, usual, now, paused=False, opening=False):
             options = {"usual": f"My usual ({minutes} minutes)", **choices}
             times.append({**field(key, label, select(options, str(form[key] or "usual"), f"moment:{key}")),
                           "dispatch_action": True})
-    kept = {key: form[key] for key in ("id", "feeling", "before", "after", "times", "pick")}
+    kept = {key: form[key] for key in ("id", "before", "after", "times")}
     return {
         "type": "modal",
         "callback_id": "add_moment",
@@ -156,11 +136,10 @@ def moment_modal(form, usual, now, paused=False, opening=False):
         "close": text("Never mind"),
         "blocks": [
             context(":lock: This stays between us. Nobody else sees it."),
-            field(title_block(form), "What is it?", title),
-            chips("Common ones", [button(pick, f"moment:pick:{i}", pick) for i, pick in enumerate(QUICK_PICKS)]),
+            # Real form fields only. Slack gives rows of buttons in a modal their own gaps, indents and grid.
+            field("title", "What is it?", title),
             {**field("when", "When is it?", when), "dispatch_action": True},
-            section("*How are you feeling?* (optional)"),
-            chips("Feelings", feelings),
+            {**field("feeling", "How are you feeling?", feeling), "dispatch_action": True, "optional": True},
             {"type": "divider"},
             *message_preview(form, usual, now, paused),
             *times,
@@ -188,6 +167,13 @@ def settings_modal(chosen, default):
             field("after", "Check in after a moment",
                   select({"default": f"Default ({default[1]} minutes)", **AFTER_CHOICES}, after)),
             context("This applies to moments you add or edit from now on."),
+            {"type": "divider"},
+            {**section("*Delete everything*\nRemoves all your moments, answers and usage records."),
+             "accessory": button("Delete", "delete_everything", style="danger", confirm=confirm(
+                 "Delete everything?",
+                 "This cancels every pending check-in and permanently removes all your moments, answers "
+                 "and usage records. It also disconnects Google Calendar if you connected it. It can't be undone.",
+                 "Delete everything"))},
         ],
     }
 
@@ -217,6 +203,17 @@ def next_messages(moment):
     """When Dost will write about this moment, or None if nothing more is on its way."""
     times = [slack_clock(moment[key]) for key in ("before_at", "after_at") if moment[key]]
     return f"I'll message you at {' and again at '.join(times)}." if times else None
+
+
+def more_help():
+    # Buttons, not directions: there is no message box on this page, so nobody can type a command here.
+    return [
+        section("*Other ways I can help*"),
+        {**section("*About to send something tricky?* I'll tell you how it might land."),
+         "accessory": button("Check a message", "check_draft")},
+        {**section("*Need a breather?* Here's a one-minute reset."), "accessory": button("Take a minute", "breathe")},
+        section("*Did a message sting?* Hover over it, click *⋮*, then *Talk this through*."),
+    ]
 
 
 def home_view(upcoming, paused, past=(), looking_back=(), calendar=None):
@@ -270,7 +267,7 @@ def home_view(upcoming, paused, past=(), looking_back=(), calendar=None):
                 "2. I send you one short message before and one after.\n"
                 "3. You answer with one tap, or not at all. If you go quiet, so do I."),
         section(f"*For example*\n{EXAMPLES}"),
-        section(f"*Other ways I can help*\n{MORE_HELP}"),
+        *more_help(),
         {"type": "divider"},
         section("*Check-ins are paused.* I won't message you until you resume." if paused
                 else "*Check-ins are on.*"),
@@ -281,14 +278,17 @@ def home_view(upcoming, paused, past=(), looking_back=(), calendar=None):
             button("What I can and can't see", "privacy"),
             button("Tell a colleague", "tell_colleague"),
             *(disconnect if calendar == "connected" else []),
-            button("Delete everything", "delete_everything", style="danger", confirm=confirm(
-                "Delete everything?",
-                "This cancels every pending check-in and permanently removes all your moments, answers "
-                "and usage records. It also disconnects Google Calendar if you connected it. It can't be undone.",
-                "Delete everything")),
         ]},
     ]
     return {"type": "home", "blocks": blocks}
+
+
+def deleted_modal(google_revoked=True):
+    done = "Done. Everything I had about you is deleted. A check-in due in the next few minutes may still arrive."
+    if not google_revoked:
+        done += ("\n\nI couldn't confirm it with Google. To be sure, remove Dost at "
+                 "https://myaccount.google.com/connections.")
+    return info_modal("Settings", [section(done)])
 
 
 def info_modal(title, blocks):
@@ -417,8 +417,8 @@ def privacy_modal():
                 "- Your calendar, unless you connect it. Google's permission would let me read event details too, "
                 "but I never ask for guests, descriptions, locations or links"),
         section("*Who sees your data*\nOnly you. There are no reports for managers or anyone else. "
-                "Moments and usage records are deleted after 90 days, and *Delete everything* on the "
-                "Home tab removes all of it now. A Google Calendar connection is stored encrypted until you disconnect it."),
+                "Moments and usage records are deleted after 90 days, and *Delete everything* in "
+                "Settings removes all of it now. A Google Calendar connection is stored encrypted until you disconnect it."),
     ])
 
 

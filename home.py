@@ -1,14 +1,14 @@
 import json
 from pathlib import Path
 
-from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, WHERE_TO_FIND_ME, escape, slack_clock,
-                      slack_time)
+from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, NO_FEELING, WHERE_TO_FIND_ME, escape, preview,
+                      slack_clock, slack_time)
 
 SUPPORT = json.loads((Path(__file__).parent / "support.json").read_text(encoding="utf-8"))
 
 
 def text(s):
-    return {"type": "plain_text", "text": s}
+    return {"type": "plain_text", "text": s, "emoji": True}
 
 
 def section(mrkdwn):
@@ -46,44 +46,110 @@ def field(block_id, label, element):
     return {"type": "input", "block_id": block_id, "label": text(label), "element": element}
 
 
-TEMPLATES = ["1:1 with my manager", "Presentation", "Interview", "Appraisal", "First day", "Difficult conversation"]
-BEFORE_CHOICES = {"10": "10 minutes", "30": "30 minutes", "60": "1 hour"}
+QUICK_PICKS = ["Presentation", "1:1", "Interview", "Tough talk", "Deadline"]
+FEELING_CHIPS = {"nervous": "Nervous", "dreading": "Dreading", "unsure": "Unsure", "ready": "Ready"}
+BEFORE_CHOICES = {"10": "10 minutes", "15": "15 minutes", "30": "30 minutes", "60": "1 hour"}
 AFTER_CHOICES = {"30": "30 minutes", "60": "1 hour", "120": "2 hours"}
+HALF_HOUR = 30 * 60
 
 
-def title_field(title="", block_id="title"):
-    element = {"type": "plain_text_input", "action_id": "value", "max_length": 150,
-               "placeholder": text("e.g. Presenting at the team review")}
-    if title:
-        element["initial_value"] = title
-    return field(block_id, "What's coming up?", element)
-
-
-def add_moment_modal(before_minutes, after_minutes, moment=None):
-    """before/after: this person's usual timings. moment: pass one to edit it."""
-    when = {"type": "datetimepicker", "action_id": "value"}
+def new_form(usual, now, moment=None):
+    """What the moment form starts with. usual: this person's (before, after) minutes. moment: the one to edit."""
     if moment:
-        when["initial_date_time"] = moment["at"]
-    chosen_before = str(moment["before_minutes"] or "usual") if moment else "usual"
-    quick_picks = {"type": "actions", "elements": [
-        {**select({t: t for t in TEMPLATES}, action_id="pick_template"), "placeholder": text("Quick picks")}]}
+        return {"id": moment["id"], "title": moment["title"], "at": moment["at"], "feeling": moment["feeling"],
+                "before": moment["before_minutes"], "after": moment["after_minutes"], "times": False, "pick": 0}
+    # The next half hour that still leaves room for the "before" message.
+    at = -(-(now + usual[0] * 60 + 60) // HALF_HOUR) * HALF_HOUR
+    return {"id": None, "title": "", "at": at, "feeling": NO_FEELING, "before": None, "after": None,
+            "times": False, "pick": 0}
+
+
+def read_form(view):
+    """The form as it stands: private_metadata holds what was tapped, state holds what was typed or picked."""
+    form = json.loads(view["private_metadata"])
+    typed = {block_id: next(iter(fields.values())) for block_id, fields in view["state"]["values"].items()}
+    form["title"] = typed[title_block(form)].get("value") or ""
+    form["at"] = typed["when"].get("selected_date_time")
+    for key in ("before", "after"):
+        if key in typed:  # only there once "Change times" has been tapped
+            chosen = typed[key]["selected_option"]["value"]
+            form[key] = int(chosen) if chosen.isdigit() else None
+    return form
+
+
+def tap_form(form, action):
+    """The form after a tap. Date and time changes need nothing here: read_form has already picked them up."""
+    _, what, *_ = action["action_id"].split(":")
+    if what == "pick":
+        return {**form, "title": action["value"], "pick": form["pick"] + 1}
+    if what == "feeling":  # tapping the same one again clears it
+        return {**form, "feeling": NO_FEELING if form["feeling"] == action["value"] else action["value"]}
+    if what == "times":
+        return {**form, "times": True}
+    return form
+
+
+def title_block(form):
+    # Slack keeps what was typed while the block_id stays the same, so each quick pick needs a new one.
+    return f"title:{form['pick']}"
+
+
+def message_preview(form, usual, now, paused):
+    """When Dost will write and what it will say."""
+    heading = section("*I'll message you*")
+    if not form["times"]:
+        heading["accessory"] = button("Change times", "moment:times")
+    if paused:
+        return [heading, context("Check-ins are paused, so I won't message you until you resume them on my Home tab.")]
+    if not form["at"]:
+        return [heading]
+    before, after = form["before"] or usual[0], form["after"] or usual[1]
+    shown = []
+    for kind, post_at in (("before", form["at"] - before * 60), ("after", form["at"] + after * 60)):
+        if post_at >= now + 60:  # moments.add skips a check-in that is closer than this
+            shown.append(section(f">{slack_time(post_at)}\n>\u201c{preview(kind, form['feeling'])}\u201d"))
+    return [heading, *shown]
+
+
+def moment_modal(form, usual, now, paused=False, opening=False):
+    """Add or edit a moment. It is drawn again on every tap, so the preview always matches the choices."""
+    title = {"type": "plain_text_input", "action_id": "value", "max_length": 150,
+             "placeholder": text("e.g. presenting at the team review")}
+    if form["title"]:
+        title["initial_value"] = form["title"]
+    if opening:
+        title["focus_on_load"] = True
+    when = {"type": "datetimepicker", "action_id": "moment:when"}
+    if form["at"]:
+        when["initial_date_time"] = form["at"]
+    feelings = [button(f"{FEELING_EMOJI[key]} {label}", f"moment:feeling:{key}", key,
+                       style="primary" if key == form["feeling"] else None) for key, label in FEELING_CHIPS.items()]
+    times = []
+    if form["times"]:
+        for key, label, choices, minutes in (("before", "How long before?", BEFORE_CHOICES, usual[0]),
+                                             ("after", "How long after?", AFTER_CHOICES, usual[1])):
+            options = {"usual": f"My usual ({minutes} minutes)", **choices}
+            times.append({**field(key, label, select(options, str(form[key] or "usual"), f"moment:{key}")),
+                          "dispatch_action": True})
+    kept = {key: form[key] for key in ("id", "feeling", "before", "after", "times", "pick")}
     return {
         "type": "modal",
         "callback_id": "add_moment",
-        "private_metadata": str(moment["id"]) if moment else "",
-        "title": text("Edit moment" if moment else "Add a moment"),
-        "submit": text("Save"),
-        "close": text("Cancel"),
+        "private_metadata": json.dumps(kept),
+        "title": text("Edit moment" if form["id"] else "Got something coming up?"),
+        "submit": text("Save" if form["id"] else "Check in on me"),
+        "close": text("Never mind"),
         "blocks": [
-            *([] if moment else [quick_picks]),
-            title_field(moment["title"] if moment else ""),
-            field("when", "When is it?", when),
-            field("feeling", "How are you feeling about it?",
-                  select(FEELINGS, moment["feeling"] if moment else None)),
-            field("before", "How long before should I check in?",
-                  select({"usual": f"My usual ({before_minutes} minutes)", **BEFORE_CHOICES}, chosen_before)),
-            context(f"I'll DM you once before and once {after_minutes} minutes after. "
-                    "Only you will see these messages."),
+            context(":lock: This stays between us. Nobody else sees it."),
+            field(title_block(form), "What is it?", title),
+            {"type": "actions", "elements": [
+                button(pick, f"moment:pick:{i}", pick) for i, pick in enumerate(QUICK_PICKS)]},
+            {**field("when", "When is it?", when), "dispatch_action": True},
+            section("*How are you feeling?* (optional)"),
+            {"type": "actions", "elements": feelings},
+            {"type": "divider"},
+            *message_preview(form, usual, now, paused),
+            *times,
         ],
     }
 
@@ -92,13 +158,6 @@ def with_blocks(view, blocks):
     """An open modal with new blocks. Slack's copy of a view has extra fields that it won't take back."""
     kept = ("type", "callback_id", "private_metadata", "title", "submit", "close")
     return {**{key: view[key] for key in kept if view.get(key)}, "blocks": blocks}
-
-
-def with_title(view, title):
-    """The open Add a moment modal with its title filled in from a quick pick."""
-    # Slack keeps what was typed while the block_id stays the same, so a new title needs a new block_id.
-    return with_blocks(view, [
-        title_field(title, f"title:{title}") if b["block_id"].startswith("title") else b for b in view["blocks"]])
 
 
 def settings_modal(chosen, default):
@@ -119,7 +178,8 @@ def settings_modal(chosen, default):
     }
 
 
-LOOKING_BACK = {"excited": "excited about", "nervous": "nervous about", "unsure": "unsure about", "dreading": "dreading"}
+LOOKING_BACK = {"excited": "excited about", "nervous": "nervous about", "unsure": "unsure about", "dreading": "dreading",
+                "ready": "ready for"}
 
 
 def looking_back_line(row):
@@ -160,10 +220,12 @@ def home_view(upcoming, paused, past=(), looking_back=()):
         # A stopped moment can't be edited: saving it would start its check-ins again.
         stopped = "\n_Check-ins stopped_" if m["stopped"] else ""
         edit = [] if stopped else [button("Change", "edit_moment", str(m["id"]))]
-        feeling = f"{FEELING_EMOJI.get(m['feeling'], '')} {FEELINGS[m['feeling']].lower()}".strip()
+        said = ""
+        if m["feeling"] != NO_FEELING:
+            said = " You said: " + f"{FEELING_EMOJI.get(m['feeling'], '')} {FEELINGS[m['feeling']].lower()}".strip()
         next_up = next_messages(m)
         blocks += [
-            section(f"*{escape(m['title'])}*\n{slack_time(m['at'])}. You said: {feeling}{stopped}"),
+            section(f"*{escape(m['title'])}*\n{slack_time(m['at'])}.{said}{stopped}"),
             *([context(next_up)] if next_up else []),
             {"type": "actions", "elements": edit + [
                 button("Remove", "delete_moment", str(m["id"]),

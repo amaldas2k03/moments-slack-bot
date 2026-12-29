@@ -64,13 +64,19 @@ def open_minute(ack, body, client):
 
 # --- Add or edit a moment ---
 
+def moment_view(user_id, form=None, moment=None):
+    """The moment form: as filled in so far (form), for editing (moment), or empty."""
+    usual, now = moments.usual_minutes(user_id), int(time.time())
+    return home.moment_modal(form or home.new_form(usual, now, moment), usual, now,
+                             paused=moments.is_paused(user_id), opening=form is None)
+
+
 @app.shortcut("add_moment")
 @app.action("open_add_moment")
 def open_add_moment(ack, body, client, context):
     ack()
     # context.user_id because commands and buttons put the user in different places in body.
-    view = home.add_moment_modal(*moments.usual_minutes(context.user_id))
-    client.views_open(trigger_id=body["trigger_id"], view=view)
+    client.views_open(trigger_id=body["trigger_id"], view=moment_view(context.user_id))
 
 
 @app.action("edit_moment")
@@ -80,15 +86,15 @@ def on_edit_moment(ack, body, action, client):
     moment = moments.get(user_id, int(action["value"]))
     if moment is None:  # deleted since this Home tab was drawn
         return publish_home(client, user_id)
-    client.views_open(trigger_id=body["trigger_id"],
-                      view=home.add_moment_modal(*moments.usual_minutes(user_id), moment))
+    client.views_open(trigger_id=body["trigger_id"], view=moment_view(user_id, moment=moment))
 
 
-@app.action("pick_template")
-def on_pick_template(ack, body, action, client):
+@app.action(re.compile(r"^moment:"))
+def on_moment_form(ack, body, action, client):
+    """Any tap or date change in the form: draw it again so the preview matches."""
     ack()
-    view = home.with_title(body["view"], action["selected_option"]["value"])
-    client.views_update(view_id=body["view"]["id"], view=view)
+    form = home.tap_form(home.read_form(body["view"]), action)
+    client.views_update(view_id=body["view"]["id"], view=moment_view(body["user"]["id"], form))
 
 
 def minutes(values, block_id):
@@ -102,23 +108,20 @@ def submit_moment(ack, body, view, client):
     # Slack waits 3s for ack. We validate and schedule first so we can show errors inside the modal;
     # that is a local query plus two quick API calls, or up to four when editing.
     user_id = body["user"]["id"]
-    values = view["state"]["values"]
-    title_block = next(block_id for block_id in values if block_id.startswith("title"))
-    title = values[title_block]["value"]["value"].strip()
-    at = values["when"]["value"]["selected_date_time"]
-    feeling = values["feeling"]["value"]["selected_option"]["value"]
-    before = minutes(values, "before")
-    editing = int(view["private_metadata"] or 0) or None
+    form = home.read_form(view)
+    title, at = form["title"].strip(), form["at"]
+    title_block, editing = home.title_block(form), form["id"]
 
     if not title:
         return ack(response_action="errors", errors={title_block: "Give it a short name."})
     if safety.is_risky(title):
         return ack(response_action="update", view=home.safety_modal())  # nothing is saved
-    error = moments.validate(user_id, at, ignore_id=editing)
+    error = moments.validate(user_id, at, ignore_id=editing, after_minutes=form["after"])
     if error:
         return ack(response_action="errors", errors={"when": error})
     try:
-        moments.add(client, user_id, title, feeling, at, before_minutes=before, replaces=editing)
+        moments.add(client, user_id, title, form["feeling"], at, before_minutes=form["before"],
+                    after_minutes=form["after"], replaces=editing)
     except SlackApiError:
         return ack(response_action="errors", errors={"when": "Slack couldn't schedule that. Please try again."})
     ack()

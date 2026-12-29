@@ -155,7 +155,7 @@ def test_home_says_when_dost_will_message(client):
     def shown(now):
         return json.dumps(home.home_view(moments.upcoming("U1", now=now), paused=False))
     at = NOW + 2 * HOUR
-    before, after = (f"<!date^{t}^{{time}}|soon>" for t in (at - HOUR // 2, at + HOUR))
+    before, after = (f"<!date^{t}^{{time}}|soon>" for t in (at - HOUR // 4, at + HOUR))
     moments.add(client, "U1", "Demo", "nervous", at, now=NOW)
     assert "You said: :grimacing: nervous" in shown(NOW)
     assert f"I'll message you at {before} and again at {after}." in shown(NOW)

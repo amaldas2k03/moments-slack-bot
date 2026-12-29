@@ -21,7 +21,7 @@ STOPPED = "EXISTS (SELECT 1 FROM checkins c WHERE c.moment_id = moments.id AND c
 
 def default_minutes():
     """(before, after) for anyone who hasn't chosen. Read on each call so .env changes and tests apply."""
-    return int(os.environ.get("BEFORE_MINUTES", 30)), int(os.environ.get("AFTER_MINUTES", 60))
+    return int(os.environ.get("BEFORE_MINUTES", 15)), int(os.environ.get("AFTER_MINUTES", 60))
 
 
 def settings(user_id):
@@ -44,10 +44,10 @@ def usual_minutes(user_id):
     return tuple(chosen or default for chosen, default in zip(settings(user_id), default_minutes()))
 
 
-def validate(user_id, at, now=None, ignore_id=None):
+def validate(user_id, at, now=None, ignore_id=None, after_minutes=None):
     """Return an error message for the modal, or None if the time is fine. ignore_id: the moment being edited."""
     now = now or int(time.time())
-    after = usual_minutes(user_id)[1] * 60
+    after = (after_minutes or usual_minutes(user_id)[1]) * 60
     if at <= now:
         return "That time has already passed."
     if at + after > now + MAX_AHEAD:
@@ -63,18 +63,20 @@ def validate(user_id, at, now=None, ignore_id=None):
     return None
 
 
-def add(client, user_id, title, feeling, at, now=None, before_minutes=None, replaces=None):
+def add(client, user_id, title, feeling, at, now=None, before_minutes=None, after_minutes=None,
+        replaces=None):
     """Save the moment and schedule its check-ins. Undo everything if Slack refuses.
 
     To edit, pass the old moment's id as replaces: it is only deleted once the new one is fully scheduled.
     """
     now = now or int(time.time())
     usual_before, usual_after = usual_minutes(user_id)
-    before, after = (before_minutes or usual_before) * 60, usual_after * 60
+    before, after = (before_minutes or usual_before) * 60, (after_minutes or usual_after) * 60
     with db.connect() as conn:
         moment_id = conn.execute(
-            "INSERT INTO moments (user_id, title, feeling, at, created_at, before_minutes) VALUES (?, ?, ?, ?, ?, ?)",
-            (user_id, title, feeling, at, now, before_minutes),
+            "INSERT INTO moments (user_id, title, feeling, at, created_at, before_minutes, after_minutes)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user_id, title, feeling, at, now, before_minutes, after_minutes),
         ).lastrowid
     paused = is_paused(user_id)
     try:
@@ -271,7 +273,7 @@ def looking_back(user_id):
         return conn.execute(
             "SELECT feeling, COUNT(*) AS total, SUM(answer IN ('went_well', 'okay')) AS good FROM moments"
             " JOIN checkins ON checkins.moment_id = moments.id AND kind = 'after'"
-            " WHERE user_id = ? AND answer IN ('went_well', 'okay', 'rough')"
+            " WHERE user_id = ? AND answer IN ('went_well', 'okay', 'rough') AND feeling != 'none'"
             " GROUP BY feeling HAVING total >= 2 ORDER BY total DESC",
             (user_id,),
         ).fetchall()

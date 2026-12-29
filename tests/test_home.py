@@ -171,6 +171,13 @@ def test_home_says_when_dost_will_message(client):
     assert "I'll message you at" not in shown(NOW)
 
 
+def test_home_offers_help_as_buttons_not_commands():
+    view = home.home_view([], paused=False)
+    actions = {b["accessory"]["action_id"] for b in view["blocks"] if "accessory" in b}
+    assert actions == {"check_draft", "breathe"}
+    assert "/dost" not in json.dumps(view)
+
+
 def test_stopped_moments_cannot_be_edited(client):
     moment_id = moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
     assert "edit_moment" in json.dumps(home.home_view(moments.upcoming("U1", now=NOW), paused=False))

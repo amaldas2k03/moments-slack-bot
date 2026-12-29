@@ -56,7 +56,7 @@ def on_dost(ack, body, client, context):
 # --- I need a minute ---
 
 @app.shortcut("need_a_minute")
-@app.action("breathe")  # the button on "before" check-ins
+@app.action("breathe")  # the button on "before" check-ins and the Home tab
 def open_minute(ack, body, client):
     ack()  # not logged, same as Find support
     client.views_open(trigger_id=body["trigger_id"], view=home.minute_modal())
@@ -242,6 +242,7 @@ def on_more_styles(ack, body, action, client):
 # --- How might this land? Also the "Check how this sounds" button on Talk this through. ---
 
 @app.shortcut("check_draft")
+@app.action("check_draft")  # the button on the Home tab
 def open_check_draft(ack, body, client):
     ack()
     client.views_open(trigger_id=body["trigger_id"], view=home.draft_modal())

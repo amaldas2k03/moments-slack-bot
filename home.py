@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, MORE_HELP, NO_FEELING, WELCOME, WELCOME_NOTE, escape,
-                      preview, slack_clock, slack_time)
+from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, NO_FEELING, WELCOME, WELCOME_NOTE, escape, preview,
+                      slack_clock, slack_time)
 
 SUPPORT = json.loads((Path(__file__).parent / "support.json").read_text(encoding="utf-8"))
 
@@ -219,6 +219,17 @@ def next_messages(moment):
     return f"I'll message you at {' and again at '.join(times)}." if times else None
 
 
+def more_help():
+    # Buttons, not directions: there is no message box on this page, so nobody can type a command here.
+    return [
+        section("*Other ways I can help*"),
+        {**section("*About to send something tricky?* I'll tell you how it might land."),
+         "accessory": button("Check a message", "check_draft")},
+        {**section("*Need a breather?* Here's a one-minute reset."), "accessory": button("Take a minute", "breathe")},
+        section("*Did a message sting?* Hover over it, click *⋮*, then *Talk this through*."),
+    ]
+
+
 def home_view(upcoming, paused, past=(), looking_back=()):
     blocks = [
         section("Hey :wave: I'm Dost. If something big is coming up at work, tell me about it. I'll message you "
@@ -264,7 +275,7 @@ def home_view(upcoming, paused, past=(), looking_back=()):
                 "2. I send you one short message before and one after.\n"
                 "3. You answer with one tap, or not at all. If you go quiet, so do I."),
         section(f"*For example*\n{EXAMPLES}"),
-        section(f"*Other ways I can help*\n{MORE_HELP}"),
+        *more_help(),
         {"type": "divider"},
         section("*Check-ins are paused.* I won't message you until you resume." if paused
                 else "*Check-ins are on.*"),

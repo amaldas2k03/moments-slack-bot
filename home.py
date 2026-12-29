@@ -162,8 +162,7 @@ def moment_modal(form, usual, now, paused=False, opening=False):
             rows("How you feel", [
                 # Rich text, because Slack leaves less space under it than under a section.
                 {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
-                    {"type": "text", "text": "How are you feeling?", "style": {"bold": True}},
-                    {"type": "text", "text": " (optional)"}]}]},
+                    {"type": "text", "text": "How are you feeling?", "style": {"bold": True}}]}]},
                 {"type": "actions", "elements": feelings},
             ]),
             {"type": "divider"},

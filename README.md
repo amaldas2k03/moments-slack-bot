@@ -25,7 +25,7 @@ That led to four product rules:
 | **Edit a moment** (Home tab) | Change anything about an upcoming moment. The new check-ins are scheduled first and the old ones cancelled after, so a Slack error leaves the original as it was. |
 | **Check-in replies** | Before: Thanks / Not now / Stop asking. After: Went well / It was okay / It was rough / Stop asking. Replies are prewritten and vary with the feeling. "It was rough" offers *Find support* once, and "Went well" offers to add another moment. No extra message is sent. If you said you were nervous or dreading it, the "before" message also has *Breathe first*. |
 | **Auto-pause** | Hourly. If your last two "after" check-ins each went 24 hours with no tap, check-ins pause and you get one message saying so. |
-| **Talk this through** (message shortcut) | Safety check first, then a calm reading of the selected message and one draft reply from Groq. Nothing is saved or logged. |
+| **Talk this through** (message shortcut) | Safety check first, then a calm reading of the selected message and one draft reply from Groq, in a box you can edit. *Check how this sounds* runs your edited version through *How might this land?*. Nothing is saved or logged. |
 | **How might this land?** (global shortcut) | Paste a message you're about to send. You get a calm read of how it may come across and a kinder version. Same safety checks and privacy as *Talk this through*. |
 | **I need a minute** (global shortcut, `/dost minute`) | A one-minute breathing and grounding guide with a *Find support* button. Fixed text, no AI, nothing saved. |
 | **`/dost`** | `add` opens *Add a moment*, `minute` opens *I need a minute*, and anything else shows private help. |
@@ -58,8 +58,8 @@ Things that need **no scope**: the App Home (`views.publish`, `app_home_opened`)
 ## Privacy
 
 - **Stored:** your Slack user ID, moment titles, times, feelings and check-in timings, your usual timings, which button you tapped (a code like `went_well`, never free text), whether you paused, whether you've been welcomed, and usage events (user ID, event name, timestamp).
-- **Never stored or logged:** messages you run through *Talk this through*, drafts you paste into *How might this land?*, the AI's output, and any text that matches the safety patterns. Logging stays at INFO because Bolt's DEBUG logging prints request payloads.
-- **Sent to a third party:** only the text of a message you choose with *Talk this through*, or a draft you paste into *How might this land?*, goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
+- **Never stored or logged:** messages you run through *Talk this through*, drafts you check, the AI's output, and any text that matches the safety patterns. Logging stays at INFO because Bolt's DEBUG logging prints request payloads.
+- **Sent to a third party:** only the text of a message you choose with *Talk this through*, or a draft you check with *How might this land?* or *Check how this sounds*, goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
 - **Received but not used:** Slack includes your username and the channel you're in with each shortcut, tap or command. The bot doesn't use, store or log them, or anything you type after `/dost`.
 - **Not recorded:** opening *Find support* or *I need a minute* is deliberately not logged as an event.
 - **Kept for 90 days:** an hourly job deletes moments (with their check-ins) 90 days after the moment, and usage events 90 days after they happened. Your user ID, pause setting, usual timings and welcome flag stay until *Delete everything*, so a pause is never undone by the clean-up.
@@ -156,7 +156,7 @@ The pytest suite covers:
 - deleting a moment, deleting everything and the 90-day clean-up
 - the App Home layout, the one-time welcome and the database migration
 - the `/dost` command, the forms, the follow-up buttons and *Tell a colleague*
-- *How might this land?*, including that risky drafts never reach Groq
+- *How might this land?* and *Check how this sounds*, including that risky drafts never reach Groq
 - the safety message's wording for your own text and for someone else's, and *Find support* on every AI result
 - the safety patterns, plus that every safety-matched message never reaches Groq and risky AI output is never shown
 - prompt-tag stripping, error handling with no text in the logs

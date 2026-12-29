@@ -153,11 +153,11 @@ def test_settings_form_saves_the_choices(app):
 
 # --- How might this land? ---
 
-def check_draft(app, monkeypatch, draft):
+def check_draft(app, monkeypatch, draft, box="draft"):
     ai = MagicMock(return_value=("ok", {"reading": "Sounds sharp.", "draft": "Could you take a look?"}))
     monkeypatch.setattr(app.llm, "talk_through", ai)
     ack, client = MagicMock(), MagicMock()
-    app.submit_check_draft(ack, {"id": "V1", "state": {"values": {"draft": {"value": {"value": draft}}}}}, client)
+    app.submit_check_draft(ack, {"id": "V1", "state": {"values": {box: {"value": {"value": draft}}}}}, client)
     return ack.call_args.kwargs, client, ai
 
 
@@ -167,6 +167,19 @@ def test_draft_gets_a_reading_and_a_kinder_version(app, monkeypatch):
     ai.assert_called_once_with("Why is this late AGAIN", app.llm.DRAFT_PROMPT)
     dump = json.dumps(client.views_update.call_args.kwargs["view"])
     assert "soften it a little" in dump and "Could you take a look?" in dump
+    assert "Why is this late AGAIN" in dump  # their own words stay visible next to the suggestion
+
+
+def test_suggested_reply_can_be_edited_and_checked(app, monkeypatch):
+    view = home.talk_modal("ok", {"reading": "They want an update.", "draft": "On it!"})
+    [box] = [b for b in view["blocks"] if b["type"] == "input"]
+    assert view["callback_id"] == "check_draft" and box["element"]["initial_value"] == "On it!"
+    assert "block_id" not in box  # a fixed id would make Slack show the old text after a check
+    assert len(view["submit"]["text"]) <= 24  # Slack's limit
+    ack, client, ai = check_draft(app, monkeypatch, "On it, sorry!", box="xK3")
+    ai.assert_called_once_with("On it, sorry!", app.llm.DRAFT_PROMPT)
+    ack, client, ai = check_draft(app, monkeypatch, " ", box="xK3")
+    assert "xK3" in ack["errors"]
 
 
 @pytest.mark.parametrize("draft", ["I want to die", "   "])

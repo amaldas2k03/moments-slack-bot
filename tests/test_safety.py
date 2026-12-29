@@ -84,18 +84,22 @@ def test_risky_ai_output_is_replaced_by_the_safety_modal(groq, caplog, reading, 
 @pytest.mark.parametrize("status", ["safety", "safety_output"])
 def test_safety_message_speaks_to_the_right_person(status):
     picked = home.talk_modal(status, None)  # Talk this through: usually a colleague's message
-    own = home.talk_modal(status, None, own_draft=True)
+    own = home.talk_modal(status, None, own_draft="my words")
     assert "Reach out to them" in json.dumps(picked) and "you might be going through" not in json.dumps(picked)
     assert "you might be going through" in json.dumps(own) and "Reach out to them" not in json.dumps(own)
     assert "14416" in json.dumps(picked) and "14416" in json.dumps(own)
     assert max(len(view["title"]["text"]) for view in (picked, own)) <= 24  # Slack's limit
 
 
-@pytest.mark.parametrize("own_draft", [True, False])
+@pytest.mark.parametrize("own_draft", ["my words", None])
 def test_every_ai_result_offers_support(own_draft):
     dump = json.dumps(home.talk_modal("ok", {"reading": "r", "draft": "d"}, own_draft))
     assert '"action_id": "find_support"' in dump
     assert "using AI, so I might have read this wrong" in dump and "sent to Groq" in dump
+
+
+def test_an_ai_error_keeps_what_the_person_wrote_on_screen():
+    assert "my words" in json.dumps(home.talk_modal("error", None, own_draft="my words"))
 
 
 def test_ai_text_is_never_sent_as_slack_formatting():

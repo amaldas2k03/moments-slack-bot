@@ -221,7 +221,7 @@ def on_talk_through(ack, shortcut, client):
     client.views_update(view_id=opened["view"]["id"], view=home.talk_modal(status, result))
 
 
-# --- How might this land? ---
+# --- How might this land? Also the "Check how this sounds" button on Talk this through. ---
 
 @app.shortcut("check_draft")
 def open_check_draft(ack, body, client):
@@ -231,14 +231,15 @@ def open_check_draft(ack, body, client):
 
 @app.view("check_draft")
 def submit_check_draft(ack, view, client):
-    draft = view["state"]["values"]["draft"]["value"]["value"].strip()
+    [(box, fields)] = view["state"]["values"].items()  # the form only has one text box
+    draft = fields["value"]["value"].strip()
     if not draft:
-        return ack(response_action="errors", errors={"draft": "Paste a message first."})
+        return ack(response_action="errors", errors={box: "Write a message first."})
     if safety.is_risky(draft):
         return ack(response_action="update", view=home.safety_modal())
     ack(response_action="update", view=home.thinking_modal("How might this land?"))
     status, result = llm.talk_through(draft, llm.DRAFT_PROMPT)
-    client.views_update(view_id=view["id"], view=home.talk_modal(status, result, own_draft=True))
+    client.views_update(view_id=view["id"], view=home.talk_modal(status, result, own_draft=draft))
 
 
 def hourly_jobs():

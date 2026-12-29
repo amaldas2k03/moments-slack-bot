@@ -316,14 +316,13 @@ def reading(ok=False, support=False):
     return {"reading": "Sounds sharp.", "draft": "Could you take a look?", "ok": ok, "support": support}
 
 
-def check_draft(app, monkeypatch, draft, status="ok", ok=False, opened=None):
+def check_draft(app, monkeypatch, draft, status="ok", ok=False):
     """Type draft into the box of an open form and press the button."""
     ai = MagicMock(return_value=(status, reading(ok) if status == "ok" else None))
     monkeypatch.setattr(app.llm, "talk_through", ai)
-    view = opened or home.draft_modal()
-    blocks = [{"block_id": f"auto{i}", **b} for i, b in enumerate(view["blocks"])]  # Slack adds these
+    view = home.draft_modal()
     ack, client = MagicMock(), MagicMock()
-    app.submit_check_draft(ack, {"id": "V1", "title": view["title"], "blocks": blocks,
+    app.submit_check_draft(ack, {"id": "V1", "title": view["title"],
                                  "state": {"values": {"xK3": {"value": {"value": draft}}}}}, client)
     updated = client.views_update.call_args
     return ack.call_args.kwargs, updated and updated.kwargs["view"], ai
@@ -348,33 +347,9 @@ def test_a_good_message_is_shown_ready_to_copy(app, monkeypatch):
     assert "submit" not in view
 
 
-def test_dosts_take_stays_on_screen_through_repeated_checks(app, monkeypatch):
-    talk = home.talk_modal("ok", {"reading": "They want an update.", "draft": "On it!", "support": False})
-    [box] = [b for b in talk["blocks"] if b["type"] == "input"]
-    assert "initial_value" not in box["element"]  # the suggestion is only for reference
-    ack, first, _ = check_draft(app, monkeypatch, "Fine.", opened=talk)
-    _, second, _ = check_draft(app, monkeypatch, "Okay, on it.", opened=first)
-    for view in (ack["view"], first, second):
-        assert json.dumps(view).count("They want an update.") == 1 and view["title"]["text"] == "Talk this through"
-    assert "Fine." not in json.dumps(second)
-
-
-# --- reply styles ---
+# --- Talk this through ---
 
 FOUND = {"time": "Seen this, will come back to it.", "boundary": "Happy to help tomorrow."}
-
-
-def click(app, monkeypatch, view, action, found=None):
-    """Click a style button in an open modal and return the updated modal."""
-    ai = MagicMock(return_value=found)
-    monkeypatch.setattr(app.llm, "other_replies", ai)
-    view = {**view, "id": "V1", "hash": "x",
-            "blocks": [{"block_id": f"auto{i}", **b} for i, b in enumerate(view["blocks"])]}
-    [pressed] = [e for b in view["blocks"] if b["type"] == "actions" for e in b["elements"] if e["action_id"] == action]
-    client = MagicMock()
-    handler = app.on_reply_style if action.startswith("reply_style") else app.on_more_styles
-    handler(MagicMock(), {"view": view}, pressed, client)
-    return client.views_update.call_args.kwargs["view"], view, ai
 
 
 @pytest.fixture
@@ -382,38 +357,88 @@ def talk():
     return home.talk_modal("ok", {"reading": "They want an update.", "draft": "On it!", "support": False}, "Any update?")
 
 
+def tap_option(app, monkeypatch, view, action, found=None, typed=None, checked=None):
+    """Tap a button in the open modal. typed: what is in the text box."""
+    others, check = MagicMock(return_value=found), MagicMock(return_value=checked)
+    monkeypatch.setattr(app.llm, "other_replies", others)
+    monkeypatch.setattr(app.llm, "talk_through", check)
+    [pressed] = [e for b in flat(view) if b["type"] == "actions" for e in b["elements"] if e["action_id"] == action]
+    body = {"view": {**view, "id": "V1", "state": {"values": {"own": {"value": {"value": typed}}}}}}
+    client = MagicMock()
+    (app.on_check_own if action == "check_own" else app.on_reply_style)(MagicMock(), body, pressed, client)
+    return client.views_update.call_args.kwargs["view"], (check if action == "check_own" else others)
+
+
 def shown(view):
-    [reply] = [b for b in view["blocks"] if b.get("block_id") in ("reply:calm", "reply:time", "reply:boundary")]
-    return reply["elements"][0]["elements"][0]["text"]
+    return [r["elements"][0]["text"] for b in flat(view) if b["type"] == "rich_text"
+            for r in b["elements"] if r["type"] == "rich_text_quote"]
 
 
-def test_other_styles_load_on_the_first_click_only(app, monkeypatch, talk):
-    first, _, ai = click(app, monkeypatch, talk, "more_styles:time", FOUND)
+def test_the_message_comes_first_then_the_options_then_the_reply(talk):
+    dump = json.dumps(talk["blocks"])
+    order = ["They want an update.", "How do you want to respond?", "Set a boundary", "Write my own", "On it!"]
+    assert [dump.index(t) for t in order] == sorted(dump.index(t) for t in order)
+    assert "submit" not in talk and "Check how it sounds" not in dump
+    assert not [b for b in flat(talk) if b["type"] == "input"]
+
+
+def test_other_styles_are_written_on_the_first_tap_only(app, monkeypatch, talk):
+    first, ai = tap_option(app, monkeypatch, talk, "reply_style:time", FOUND)
     ai.assert_called_once_with("Any update?")
-    assert shown(first) == FOUND["time"]
-    second, _, ai = click(app, monkeypatch, first, "reply_style:boundary")
+    assert shown(first) == [FOUND["time"]]
+    second, ai = tap_option(app, monkeypatch, first, "reply_style:boundary")
     ai.assert_not_called()
-    assert shown(second) == FOUND["boundary"]
-    third, _, _ = click(app, monkeypatch, second, "reply_style:calm")
-    assert shown(third) == "On it!"
+    assert shown(second) == [FOUND["boundary"]]
+    third, _ = tap_option(app, monkeypatch, second, "reply_style:calm")
+    assert shown(third) == ["On it!"]
 
 
-def test_switching_style_keeps_everything_else(app, monkeypatch, talk):
-    after, before, _ = click(app, monkeypatch, talk, "more_styles:time", FOUND)
-
-    def rest(view):
-        return [b for b in view["blocks"] if not b["block_id"].startswith("reply:")]
-    assert rest(after) == rest(before)  # same ids, so Slack keeps what was typed in the box
-    assert "hash" not in after and after["callback_id"] == "check_draft"
+@pytest.mark.parametrize("found, note", [(None, "try again"), ({}, "doesn't really fit"),
+                                         ({"boundary": "No."}, "doesn't really fit")])
+def test_a_style_that_fails_or_does_not_fit_leaves_the_first_reply(app, monkeypatch, talk, found, note):
+    after, _ = tap_option(app, monkeypatch, talk, "reply_style:time", found)
+    assert shown(after) == ["On it!"] and note in json.dumps(after["blocks"])
 
 
-@pytest.mark.parametrize("found, note, can_retry", [
-    (None, "try again", True), ({}, "doesn't really fit", False), ({"boundary": "No."}, "doesn't really fit", False),
+def test_writing_your_own_swaps_the_reply_for_a_box(app, monkeypatch, talk):
+    own, ai = tap_option(app, monkeypatch, talk, "reply_style:own")
+    ai.assert_not_called()
+    assert shown(own) == [] and own["submit"]["text"] == "Done" and "They want an update." in json.dumps(own)
+    away, _ = tap_option(app, monkeypatch, own, "reply_style:calm", typed="Fine.")
+    back, _ = tap_option(app, monkeypatch, away, "reply_style:own")
+    [box] = [b for b in flat(back) if b["type"] == "input"]
+    assert box["element"]["initial_value"] == "Fine."  # still there after looking at another option
+
+
+@pytest.mark.parametrize("checked, expected", [
+    (("ok", {"ok": False, "reading": "Sounds sharp.", "draft": "Could you look?", "support": False}), "Could you look?"),
+    (("ok", {"ok": True, "reading": "Good.", "draft": "Same.", "support": False}), "This sounds good"),
+    (("error", None), "couldn't check that"), (("empty", None), "Write something first"),
+    (("ok", {"ok": True, "reading": "", "draft": "", "support": True}), "find_support"),
 ])
-def test_a_style_that_fails_or_does_not_fit_leaves_the_first_reply(app, monkeypatch, talk, found, note, can_retry):
-    after, _, _ = click(app, monkeypatch, talk, "more_styles:time", found)
-    assert shown(after) == "On it!" and note in json.dumps(after)
-    assert ("more_styles:time" in json.dumps(after)) == can_retry
+def test_checking_your_own_reply_keeps_everything_on_screen(app, monkeypatch, talk, checked, expected):
+    own, _ = tap_option(app, monkeypatch, talk, "reply_style:own")
+    after, ai = tap_option(app, monkeypatch, own, "check_own", typed="Fine.", checked=checked)
+    ai.assert_called_once_with("Fine.", app.llm.DRAFT_PROMPT)
+    dump = json.dumps(after)
+    assert expected in dump and "They want an update." in dump and "Fine." in dump
+
+
+def test_a_risky_reply_of_your_own_never_reaches_the_ai(app, monkeypatch, talk):
+    own, _ = tap_option(app, monkeypatch, talk, "reply_style:own")
+    after, ai = tap_option(app, monkeypatch, own, "check_own", typed="I want to die")
+    ai.assert_not_called()
+    assert after["title"]["text"] == "You're not alone"
+
+
+def test_long_text_never_breaks_slacks_limits(app, monkeypatch):
+    view = home.talk_modal("ok", {"reading": "r" * 3000, "draft": "d" * 3000, "support": False}, "m" * 4000)
+    view, _ = tap_option(app, monkeypatch, view, "reply_style:time", {"time": "t" * 3000, "boundary": "b" * 3000})
+    own, _ = tap_option(app, monkeypatch, view, "reply_style:own")
+    after, _ = tap_option(app, monkeypatch, own, "check_own", typed="x" * 3000, checked=("error", None))
+    for v in (view, own, after):
+        assert len(v["private_metadata"]) <= 3000
+        assert all(len(b["rows"]) <= 5 for b in v["blocks"] if b["type"] == "layout")
 
 
 def test_a_failed_check_keeps_the_message_in_the_box(app, monkeypatch):

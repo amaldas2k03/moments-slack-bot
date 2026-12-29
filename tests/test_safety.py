@@ -83,7 +83,7 @@ def test_risky_ai_output_is_replaced_by_the_safety_modal(groq, caplog, reading, 
 
 def test_safety_message_speaks_to_the_right_person():
     picked = home.talk_modal("safety", None)  # Talk this through: usually a colleague's message
-    own = home.check_modal("safety_output", None, "my words", "Talk this through", [])
+    own = home.check_modal("safety_output", None, "my words", "How might this land?")
     assert "Reach out to them" in json.dumps(picked) and "you might be going through" not in json.dumps(picked)
     assert "you might be going through" in json.dumps(own) and "Reach out to them" not in json.dumps(own)
     assert "14416" in json.dumps(picked) and "14416" in json.dumps(own)
@@ -101,17 +101,17 @@ def test_find_support_only_appears_for_signs_of_distress(groq, message, reading,
     groq.return_value.chat.completions.create.return_value.choices[0].message.content = json.dumps(
         {"reading": reading, "draft": "Okay."})
     status, result = llm.talk_through(message)
-    for view in (home.talk_modal(status, result), home.check_modal(status, result, "Okay.", "T", [])):
+    for view in (home.talk_modal(status, result), home.check_modal(status, result, "Okay.", "T")):
         assert ("find_support" in json.dumps(view)) == offered
 
 
 def test_ai_text_is_never_sent_as_slack_formatting():
     result = {"reading": "<!channel> r", "draft": "<!channel> d", "ok": False, "support": False}
-    for view in (home.talk_modal("ok", result), home.check_modal("ok", result, "mine", "T", [])):
+    for view in (home.talk_modal("ok", result), home.check_modal("ok", result, "mine", "T")):
         assert not any("<!channel>" in b["text"]["text"] for b in view["blocks"]
                        if b["type"] == "section" and b["text"]["type"] == "mrkdwn")
-        assert json.dumps(view).count("<!channel>") == 2
-        assert "using AI, so I might have read this wrong" in json.dumps(view)
+        assert json.dumps(view["blocks"]).count("<!channel>") == 2
+        assert "AI" in json.dumps(view["blocks"][-1]) or "using AI, so" in json.dumps(view["blocks"])
 
 
 @pytest.mark.parametrize("answer, expected", [

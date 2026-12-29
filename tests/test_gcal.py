@@ -220,7 +220,7 @@ def test_only_the_picked_event_is_saved_and_only_after_save(app, google, caplog)
     assert database() == before and "Picked" not in caplog.text and "Private" not in caplog.text
     form = client.views_update.call_args.kwargs["view"]
     fields = {b["block_id"]: b["element"] for b in flat(form) if b["type"] == "input"}
-    assert fields["title:0"]["initial_value"] == "Picked one"
+    assert fields["title"]["initial_value"] == "Picked one"
     assert fields["when"]["initial_date_time"] == NOW + 86400
     kept = json.loads(form["private_metadata"])
     assert kept["id"] is None and kept["feeling"] == "none"  # a new moment; the feeling is still yours

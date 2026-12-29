@@ -277,8 +277,8 @@ def privacy_modal():
     ])
 
 
-AI_NOTICE = ("I'm a bot using AI, so I might have read this wrong. The text was sent to Groq, an AI provider, to write "
-             "this, and *Check how this sounds* sends what's in the box. Dost doesn't save either.")
+AI_NOTICE = ("I'm a bot using AI, so I might have read this wrong. The text was sent to Groq, an AI provider, "
+             "to write this. Dost doesn't save it.")
 
 
 GROQ_NOTICE = "Unless it raises a safety concern, the text is sent to Groq, an AI provider. Dost never saves it."
@@ -287,67 +287,97 @@ GROQ_NOTICE = "Unless it raises a safety concern, the text is sent to Groq, an A
 MAX_DRAFT = 3000  # Slack's limit for a text box
 
 
-def draft_modal():
-    return {
-        "type": "modal",
-        "callback_id": "check_draft",
-        "title": text("How might this land?"),
-        "submit": text("Check it"),
-        "close": text("Cancel"),
-        "blocks": [
-            field("draft", "Paste a message you're about to send",
-                  {"type": "plain_text_input", "action_id": "value", "multiline": True, "max_length": MAX_DRAFT}),
-            context(GROQ_NOTICE),
-        ],
-    }
-
-
-def thinking_modal(title="Talk this through"):
-    return info_modal(title, [section(":hourglass_flowing_sand: Thinking..."), context(GROQ_NOTICE)])
-
-
 def quote(plain):
+    # Plain text elements, never mrkdwn, so AI output can't create @mentions.
     return {"type": "rich_text", "elements": [
         {"type": "rich_text_quote", "elements": [{"type": "text", "text": plain}]}]}
 
 
-def talk_modal(status, result, own_draft=None):
-    """own_draft: what the person wrote, when this is How might this land? rather than Talk this through."""
+def support_button(result):
+    """Only when the words sound like real distress. Shown on everything, it would just be noise."""
+    return [{"type": "actions", "elements": [button("Find support", "find_support")]}] if result["support"] else []
+
+
+def draft_form(title, blocks, label, written=""):
+    """A text box whose button checks how the person's own message sounds. written: what they typed last time."""
+    element = {"type": "plain_text_input", "action_id": "value", "multiline": True, "max_length": MAX_DRAFT}
+    if written:
+        element["initial_value"] = written
+    return {
+        "type": "modal",
+        "callback_id": "check_draft",
+        "title": text(title),
+        "submit": text("Check how this sounds"),
+        "close": text("Close"),
+        # No block_id on the box, so Slack makes a new one each time instead of restoring old text.
+        "blocks": [*blocks, {"type": "input", "label": text(label), "element": element, "hint": text(GROQ_NOTICE)}],
+    }
+
+
+def draft_modal():
+    return draft_form("How might this land?", [], "Paste a message you're about to send")
+
+
+BOX_LINE = {"type": "divider", "block_id": "box_line"}
+
+
+def above_box(blocks):
+    """What Talk this through showed above its line, so it stays on screen while people check their own message."""
+    ids = [b["block_id"] for b in blocks]
+    return blocks[:ids.index("box_line")] if "box_line" in ids else []
+
+
+def thinking_modal(title="Talk this through", above=()):
+    return info_modal(title, [*above, section(":hourglass_flowing_sand: Thinking..."), context(GROQ_NOTICE)])
+
+
+def talk_modal(status, result):
+    """Talk this through: Dost's take and a reply to refer to, then a box for the person's own message."""
+    title = "Talk this through"
     if status in ("safety", "safety_output"):
-        return safety_modal(sent_to_ai=status == "safety_output", someone_else=not own_draft)
-    you_wrote = [section("You wrote:"), quote(own_draft)] if own_draft else []
+        return safety_modal(sent_to_ai=status == "safety_output", someone_else=True)
     if status == "empty":
-        blocks = [section("There's no text in that message for me to read. It might be only an image or a file.")]
-    elif status == "error":
-        blocks = [section("Sorry, I couldn't think this one through just now. Please try again in a minute."), *you_wrote]
-    else:
-        # Reads like a friend replying, so no headings. AI output is never mrkdwn, so it can't create @mentions.
-        reply_box = {
-            # No block_id, so Slack makes a new one each time. With a fixed one it would keep showing the old text.
-            "type": "input",
-            "label": text("✍️ If you want to soften it a little, maybe:" if own_draft
-                          else "✍️ If you're not sure what to reply, maybe something like:"),
-            "element": {"type": "plain_text_input", "action_id": "value", "multiline": True,
-                        "max_length": MAX_DRAFT, "initial_value": result["draft"][:MAX_DRAFT]},
-            "hint": text("Tweak it so it sounds like you, then select it all and copy it into your chat."),
-        }
-        return {
-            "type": "modal",
-            "callback_id": "check_draft",  # the button runs the same check as How might this land?
-            "title": text("How might this land?" if own_draft else "Talk this through"),
-            "submit": text("Check how this sounds"),
-            "close": text("Close"),
-            "blocks": [
-                context(":lock: Only you can see this"),
-                *you_wrote,
-                section(":thought_balloon: Okay, I read it the way they might." if own_draft
-                        else ":thought_balloon: Okay, I had a look. Here's my take."),
-                {"type": "section", "text": text(result["reading"])},
-                {"type": "divider"},
-                reply_box,
-                # Always offered, because the safety check can miss things.
-                {"type": "actions", "elements": [button("Find support", "find_support")]},
-                context(AI_NOTICE),
-            ],
-        }
-    return info_modal("How might this land?" if own_draft else "Talk this through", blocks)
+        return info_modal(title, [
+            section("There's no text in that message for me to read. It might be only an image or a file.")])
+    if status == "error":
+        return info_modal(title, [
+            section("Sorry, I couldn't think this one through just now. Please try again in a minute.")])
+    # Reads like a friend replying, so no headings.
+    return draft_form(title, [
+        context(":lock: Only you can see this"),
+        section(":thought_balloon: Okay, I had a look. Here's my take."),
+        {"type": "section", "text": text(result["reading"])},
+        section("If you're not sure what to reply, maybe something like:"),
+        quote(result["draft"]),
+        *support_button(result),
+        context(AI_NOTICE),
+        BOX_LINE,
+    ], "✍️ Want to write your own? I'll check how it sounds.")
+
+
+def check_modal(status, result, draft, title, above):
+    """How the person's own message sounds: good to send, or what might land badly and a softer version."""
+    if status == "safety_output":
+        return safety_modal(sent_to_ai=True)
+    above = [*above, BOX_LINE] if above else []
+    if status == "error":
+        return draft_form(title, [
+            *above, section("Sorry, I couldn't check that just now. Your message is still here, so you can try again."),
+        ], "✍️ Your message", draft)
+    if result["ok"]:
+        return info_modal(title, [
+            *above,
+            section(":white_check_mark: This sounds good. You can send it as it is."),
+            quote(draft),
+            *support_button(result),
+            context(AI_NOTICE),
+        ])
+    return draft_form(title, [
+        *above,
+        section(":thought_balloon: Okay, I read it the way they might."),
+        {"type": "section", "text": text(result["reading"])},
+        section("Maybe something like:"),
+        quote(result["draft"]),
+        *support_button(result),
+        context(AI_NOTICE),
+    ], "✍️ Here's yours. Change what you like and I'll check it again.", draft)

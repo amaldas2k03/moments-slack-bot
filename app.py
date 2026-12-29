@@ -133,8 +133,6 @@ def on_checkin_button(ack, body, action, respond, client):
     choice = action["action_id"].split(":")[1]
     reply = moments.answer(client, body["user"]["id"], action["value"], choice)
     blocks = [home.section(reply)]
-    if choice == "rough":  # offered once, in this reply only
-        blocks.append({"type": "actions", "elements": [home.button("Find support", "find_support")]})
     if choice == "went_well":
         blocks.append({"type": "actions", "elements": [
             home.button("Got something else coming up?", "open_add_moment")]})
@@ -232,14 +230,15 @@ def open_check_draft(ack, body, client):
 @app.view("check_draft")
 def submit_check_draft(ack, view, client):
     [(box, fields)] = view["state"]["values"].items()  # the form only has one text box
+    title, above = view["title"]["text"], home.above_box(view["blocks"])
     draft = fields["value"]["value"].strip()
     if not draft:
         return ack(response_action="errors", errors={box: "Write a message first."})
     if safety.is_risky(draft):
         return ack(response_action="update", view=home.safety_modal())
-    ack(response_action="update", view=home.thinking_modal("How might this land?"))
+    ack(response_action="update", view=home.thinking_modal(title, above))
     status, result = llm.talk_through(draft, llm.DRAFT_PROMPT)
-    client.views_update(view_id=view["id"], view=home.talk_modal(status, result, own_draft=draft))
+    client.views_update(view_id=view["id"], view=home.check_modal(status, result, draft, title, above))
 
 
 def hourly_jobs():

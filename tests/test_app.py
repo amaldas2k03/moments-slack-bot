@@ -61,7 +61,7 @@ def test_only_the_messages_tab_sends_a_welcome(app):
 
 
 @pytest.mark.parametrize("choice, expected", [
-    ("went_well", "open_add_moment"), ("rough", "find_support"), ("okay", None), ("stop", None),
+    ("went_well", "open_add_moment"), ("rough", None), ("okay", None), ("stop", None),
 ])
 def test_follow_up_button_depends_on_the_answer(app, choice, expected):
     respond = MagicMock()
@@ -153,38 +153,61 @@ def test_settings_form_saves_the_choices(app):
 
 # --- How might this land? ---
 
-def check_draft(app, monkeypatch, draft, box="draft"):
-    ai = MagicMock(return_value=("ok", {"reading": "Sounds sharp.", "draft": "Could you take a look?"}))
+def reading(ok=False, support=False):
+    return {"reading": "Sounds sharp.", "draft": "Could you take a look?", "ok": ok, "support": support}
+
+
+def check_draft(app, monkeypatch, draft, status="ok", ok=False, opened=None):
+    """Type draft into the box of an open form and press the button."""
+    ai = MagicMock(return_value=(status, reading(ok) if status == "ok" else None))
     monkeypatch.setattr(app.llm, "talk_through", ai)
+    view = opened or home.draft_modal()
+    blocks = [{"block_id": f"auto{i}", **b} for i, b in enumerate(view["blocks"])]  # Slack adds these
     ack, client = MagicMock(), MagicMock()
-    app.submit_check_draft(ack, {"id": "V1", "state": {"values": {box: {"value": {"value": draft}}}}}, client)
-    return ack.call_args.kwargs, client, ai
+    app.submit_check_draft(ack, {"id": "V1", "title": view["title"], "blocks": blocks,
+                                 "state": {"values": {"xK3": {"value": {"value": draft}}}}}, client)
+    updated = client.views_update.call_args
+    return ack.call_args.kwargs, updated and updated.kwargs["view"], ai
 
 
-def test_draft_gets_a_reading_and_a_kinder_version(app, monkeypatch):
-    ack, client, ai = check_draft(app, monkeypatch, "Why is this late AGAIN")
+def test_a_message_that_might_land_badly_can_be_changed_and_checked_again(app, monkeypatch):
+    ack, view, ai = check_draft(app, monkeypatch, "Why is this late AGAIN")
     assert ack["response_action"] == "update"
     ai.assert_called_once_with("Why is this late AGAIN", app.llm.DRAFT_PROMPT)
-    dump = json.dumps(client.views_update.call_args.kwargs["view"])
-    assert "soften it a little" in dump and "Could you take a look?" in dump
-    assert "Why is this late AGAIN" in dump  # their own words stay visible next to the suggestion
-
-
-def test_suggested_reply_can_be_edited_and_checked(app, monkeypatch):
-    view = home.talk_modal("ok", {"reading": "They want an update.", "draft": "On it!"})
+    dump = json.dumps(view)
+    assert "Sounds sharp." in dump and "Could you take a look?" in dump and "sounds good" not in dump
     [box] = [b for b in view["blocks"] if b["type"] == "input"]
-    assert view["callback_id"] == "check_draft" and box["element"]["initial_value"] == "On it!"
-    assert "block_id" not in box  # a fixed id would make Slack show the old text after a check
+    assert box["element"]["initial_value"] == "Why is this late AGAIN"
+    assert "block_id" not in box  # a fixed id could make Slack restore older text
     assert len(view["submit"]["text"]) <= 24  # Slack's limit
-    ack, client, ai = check_draft(app, monkeypatch, "On it, sorry!", box="xK3")
-    ai.assert_called_once_with("On it, sorry!", app.llm.DRAFT_PROMPT)
-    ack, client, ai = check_draft(app, monkeypatch, " ", box="xK3")
-    assert "xK3" in ack["errors"]
+
+
+def test_a_good_message_is_shown_ready_to_copy(app, monkeypatch):
+    _, view, _ = check_draft(app, monkeypatch, "On it, thanks!", ok=True)
+    dump = json.dumps(view)
+    assert "This sounds good" in dump and "On it, thanks!" in dump and "Could you take a look?" not in dump
+    assert "submit" not in view
+
+
+def test_dosts_take_stays_on_screen_through_repeated_checks(app, monkeypatch):
+    talk = home.talk_modal("ok", {"reading": "They want an update.", "draft": "On it!", "support": False})
+    [box] = [b for b in talk["blocks"] if b["type"] == "input"]
+    assert "initial_value" not in box["element"]  # the suggestion is only for reference
+    ack, first, _ = check_draft(app, monkeypatch, "Fine.", opened=talk)
+    _, second, _ = check_draft(app, monkeypatch, "Okay, on it.", opened=first)
+    for view in (ack["view"], first, second):
+        assert json.dumps(view).count("They want an update.") == 1 and view["title"]["text"] == "Talk this through"
+    assert "Fine." not in json.dumps(second)
+
+
+def test_a_failed_check_keeps_the_message_in_the_box(app, monkeypatch):
+    _, view, _ = check_draft(app, monkeypatch, "my words", status="error")
+    assert view["blocks"][-1]["element"]["initial_value"] == "my words"
 
 
 @pytest.mark.parametrize("draft", ["I want to die", "   "])
 def test_risky_or_empty_drafts_never_reach_the_ai(app, monkeypatch, draft):
-    ack, client, ai = check_draft(app, monkeypatch, draft)
+    ack, view, ai = check_draft(app, monkeypatch, draft)
     ai.assert_not_called()
-    client.views_update.assert_not_called()
-    assert "errors" in ack or ack["view"]["title"]["text"] == "You're not alone"
+    assert view is None
+    assert "xK3" in ack.get("errors", {}) or ack["view"]["title"]["text"] == "You're not alone"

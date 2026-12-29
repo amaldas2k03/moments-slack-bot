@@ -26,9 +26,25 @@ PATTERNS = [
     r"\boverdos(e|ing)\b",
 ]
 
+# Softer signs of distress. These don't block anything: they only add a Find support button to the AI's answer.
+DISTRESS_PATTERNS = [
+    r"\b(hopeless|helpless|worthless)\b",
+    r"\bno way (forward|out)\b",
+    r"\bcan'?t (cope|go on)\b",
+    r"\bcan'?t (do|take) (this|it) any ?more\b",
+    r"\b(i'?m|i am|they'?re) (falling apart|breaking down)\b",
+    r"\bpanic attacks?\b",
+    r"\bdepress(ed|ion)\b",
+]
+
 _RISKY = re.compile("|".join(PATTERNS), re.IGNORECASE)
+_DISTRESS = re.compile("|".join(DISTRESS_PATTERNS), re.IGNORECASE)
 
 
 def is_risky(text):
     # Normalise curly apostrophes so "don’t" matches "don't".
     return bool(_RISKY.search((text or "").replace("’", "'")))
+
+
+def sounds_distressed(text):
+    return bool(_DISTRESS.search(text.replace("’", "'")))

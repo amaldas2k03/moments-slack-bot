@@ -62,7 +62,7 @@ def test_empty_message_never_reaches_groq(groq):
 
 def test_safe_message_gets_reading_and_draft(groq):
     status, result = llm.talk_through("Why isn't this done yet?")
-    assert status == "ok" and result == {"reading": "They want an update.", "draft": "On it!"}
+    assert status == "ok" and (result["reading"], result["draft"]) == ("They want an update.", "On it!")
     sent = groq.return_value.chat.completions.create.call_args.kwargs["messages"]
     assert sent[0]["role"] == "system"
     assert sent[1]["content"] == "<message>\nWhy isn't this done yet?\n</message>"
@@ -81,32 +81,44 @@ def test_risky_ai_output_is_replaced_by_the_safety_modal(groq, caplog, reading, 
     assert "was sent to Groq" in dump and "send it anywhere" not in dump  # must be honest about what happened
 
 
-@pytest.mark.parametrize("status", ["safety", "safety_output"])
-def test_safety_message_speaks_to_the_right_person(status):
-    picked = home.talk_modal(status, None)  # Talk this through: usually a colleague's message
-    own = home.talk_modal(status, None, own_draft="my words")
+def test_safety_message_speaks_to_the_right_person():
+    picked = home.talk_modal("safety", None)  # Talk this through: usually a colleague's message
+    own = home.check_modal("safety_output", None, "my words", "Talk this through", [])
     assert "Reach out to them" in json.dumps(picked) and "you might be going through" not in json.dumps(picked)
     assert "you might be going through" in json.dumps(own) and "Reach out to them" not in json.dumps(own)
     assert "14416" in json.dumps(picked) and "14416" in json.dumps(own)
     assert max(len(view["title"]["text"]) for view in (picked, own)) <= 24  # Slack's limit
 
 
-@pytest.mark.parametrize("own_draft", ["my words", None])
-def test_every_ai_result_offers_support(own_draft):
-    dump = json.dumps(home.talk_modal("ok", {"reading": "r", "draft": "d"}, own_draft))
-    assert '"action_id": "find_support"' in dump
-    assert "using AI, so I might have read this wrong" in dump and "sent to Groq" in dump
-
-
-def test_an_ai_error_keeps_what_the_person_wrote_on_screen():
-    assert "my words" in json.dumps(home.talk_modal("error", None, own_draft="my words"))
+@pytest.mark.parametrize("message, reading, offered", [
+    ("I feel completely hopeless and there's no way forward", "They're down.", True),
+    ("I can’t do this anymore", "They're struggling.", True),
+    ("Rough week", "They sound hopeless.", True),  # what the AI noticed counts too
+    ("Why are the numbers wrong AGAIN? Fix it now.", "They're frustrated and want it fixed fast.", False),
+    ("I can't do Tuesday", "They're busy.", False),
+])
+def test_find_support_only_appears_for_signs_of_distress(groq, message, reading, offered):
+    groq.return_value.chat.completions.create.return_value.choices[0].message.content = json.dumps(
+        {"reading": reading, "draft": "Okay."})
+    status, result = llm.talk_through(message)
+    for view in (home.talk_modal(status, result), home.check_modal(status, result, "Okay.", "T", [])):
+        assert ("find_support" in json.dumps(view)) == offered
 
 
 def test_ai_text_is_never_sent_as_slack_formatting():
-    blocks = home.talk_modal("ok", {"reading": "<!channel> r", "draft": "<!channel> d"})["blocks"]
-    assert not any("<!channel>" in b["text"]["text"] for b in blocks
-                   if b["type"] == "section" and b["text"]["type"] == "mrkdwn")
-    assert json.dumps(blocks).count("<!channel>") == 2
+    result = {"reading": "<!channel> r", "draft": "<!channel> d", "ok": False, "support": False}
+    for view in (home.talk_modal("ok", result), home.check_modal("ok", result, "mine", "T", [])):
+        assert not any("<!channel>" in b["text"]["text"] for b in view["blocks"]
+                       if b["type"] == "section" and b["text"]["type"] == "mrkdwn")
+        assert json.dumps(view).count("<!channel>") == 2
+        assert "using AI, so I might have read this wrong" in json.dumps(view)
+
+
+@pytest.mark.parametrize("answer, ok", [(True, True), (False, False), ("yes", False), (None, False)])
+def test_only_a_clear_yes_from_the_ai_counts_as_okay(groq, answer, ok):
+    groq.return_value.chat.completions.create.return_value.choices[0].message.content = json.dumps(
+        {"reading": "r", "draft": "d", "ok": answer})
+    assert llm.talk_through("Thanks!", llm.DRAFT_PROMPT)[1]["ok"] is ok
 
 
 def test_dashes_are_removed_from_the_draft(groq):

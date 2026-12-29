@@ -54,7 +54,9 @@ def field(block_id, label, element):
     return {"type": "input", "block_id": block_id, "label": text(label), "element": element}
 
 
-FEELING_CHOICES = {"nervous": "Nervous", "dreading": "Dreading", "unsure": "Unsure", "ready": "Ready",
+QUICK_PICKS = ["Presentation", "1:1", "Interview", "Tough talk", "Deadline"]
+# These five fit on one line with a little room to spare for Slack's loading spinner, so keep them short.
+FEELING_CHIPS = {"nervous": "Nervous", "dreading": "Dread", "unsure": "Unsure", "ready": "Ready",
                  "excited": "Excited"}
 BEFORE_CHOICES = {"10": "10 minutes", "15": "15 minutes", "30": "30 minutes", "60": "1 hour"}
 AFTER_CHOICES = {"30": "30 minutes", "60": "1 hour", "120": "2 hours"}
@@ -65,26 +67,52 @@ def new_form(usual, now, moment=None):
     """What the moment form starts with. usual: this person's (before, after) minutes. moment: the one to edit."""
     if moment:
         return {"id": moment["id"], "title": moment["title"], "at": moment["at"], "feeling": moment["feeling"],
-                "before": moment["before_minutes"], "after": moment["after_minutes"], "times": False}
+                "before": moment["before_minutes"], "after": moment["after_minutes"], "times": False, "pick": 0}
     # The next half hour that still leaves room for the "before" message.
     at = -(-(now + usual[0] * 60 + 60) // HALF_HOUR) * HALF_HOUR
     return {"id": None, "title": "", "at": at, "feeling": NO_FEELING, "before": None, "after": None,
-            "times": False}
+            "times": False, "pick": 0}
 
 
 def read_form(view):
-    """The form as it stands: private_metadata holds what isn't on screen, state holds what was typed or picked."""
+    """The form as it stands: private_metadata holds what was tapped, state holds what was typed or picked."""
     form = json.loads(view["private_metadata"])
     typed = {block_id: next(iter(fields.values())) for block_id, fields in view["state"]["values"].items()}
-    form["title"] = typed["title"].get("value") or ""
-    feeling = typed["feeling"].get("selected_option")
-    form["feeling"] = feeling["value"] if feeling else NO_FEELING
+    form["title"] = typed[title_block(form)].get("value") or ""
     form["at"] = typed["when"].get("selected_date_time")
     for key in ("before", "after"):
         if key in typed:  # only there once "Change times" has been tapped
             chosen = typed[key]["selected_option"]["value"]
             form[key] = int(chosen) if chosen.isdigit() else None
     return form
+
+
+def tap_form(form, action):
+    """The form after a tap. Changes to the fields need nothing here: read_form has already picked them up."""
+    _, what, *_ = action["action_id"].split(":")
+    if what == "pick":
+        return {**form, "title": action["value"], "pick": form["pick"] + 1}
+    if what == "feeling":  # tapping the same one again clears it
+        return {**form, "feeling": NO_FEELING if form["feeling"] == action["value"] else action["value"]}
+    if what == "times":
+        return {**form, "times": True}
+    return form
+
+
+def title_block(form):
+    # Slack keeps what was typed while the block_id stays the same, so each quick pick needs a new one.
+    return f"title:{form['pick']}"
+
+
+def rows(label, blocks):
+    """Blocks under each other, evenly spaced and with the same left edge.
+
+    Outside a layout, Slack stretches buttons in a modal into a two-column grid. With only the buttons in a layout,
+    they sit further right than the fields and further down. So the whole form goes in layouts, up to 5 rows each.
+    """
+    return {"type": "layout", "label": label, "rows": [
+        {"items": [{"horizontal_alignment": "start", "block": b} if b["type"] == "actions" else {"block": b}]}
+        for b in blocks]}
 
 
 def message_preview(form, usual, now, paused):
@@ -115,10 +143,9 @@ def moment_modal(form, usual, now, paused=False, opening=False):
     when = {"type": "datetimepicker", "action_id": "moment:when"}
     if form["at"]:
         when["initial_date_time"] = form["at"]
-    feeling = select({**{key: f"{FEELING_EMOJI[key]} {label}" for key, label in FEELING_CHOICES.items()},
-                      NO_FEELING: "Rather not say"},
-                     None if form["feeling"] == NO_FEELING else form["feeling"], "moment:feeling")
-    feeling["placeholder"] = text("Pick a feeling")
+    picks = [button(pick, f"moment:pick:{i}", pick) for i, pick in enumerate(QUICK_PICKS)]
+    feelings = [button(f"{FEELING_EMOJI[key]} {label}", f"moment:feeling:{key}", key,
+                       style="primary" if key == form["feeling"] else None) for key, label in FEELING_CHIPS.items()]
     times = []
     if form["times"]:
         for key, label, choices, minutes in (("before", "How long before?", BEFORE_CHOICES, usual[0]),
@@ -126,7 +153,7 @@ def moment_modal(form, usual, now, paused=False, opening=False):
             options = {"usual": f"My usual ({minutes} minutes)", **choices}
             times.append({**field(key, label, select(options, str(form[key] or "usual"), f"moment:{key}")),
                           "dispatch_action": True})
-    kept = {key: form[key] for key in ("id", "before", "after", "times")}
+    kept = {key: form[key] for key in ("id", "feeling", "before", "after", "times", "pick")}
     return {
         "type": "modal",
         "callback_id": "add_moment",
@@ -135,14 +162,18 @@ def moment_modal(form, usual, now, paused=False, opening=False):
         "submit": text("Save" if form["id"] else "Check in on me"),
         "close": text("Never mind"),
         "blocks": [
-            context(":lock: This stays between us. Nobody else sees it."),
-            # Real form fields only. Slack gives rows of buttons in a modal their own gaps, indents and grid.
-            field("title", "What is it?", title),
-            {**field("when", "When is it?", when), "dispatch_action": True},
-            {**field("feeling", "How are you feeling?", feeling), "dispatch_action": True, "optional": True},
+            rows("What and when", [
+                context(":lock: This stays between us. Nobody else sees it."),
+                field(title_block(form), "What is it?", title),
+                {"type": "actions", "elements": picks},
+                {**field("when", "When is it?", when), "dispatch_action": True},
+            ]),
+            rows("How you feel", [
+                section("*How are you feeling?* (optional)"),
+                {"type": "actions", "elements": feelings},
+            ]),
             {"type": "divider"},
-            *message_preview(form, usual, now, paused),
-            *times,
+            rows("Messages", [*message_preview(form, usual, now, paused), *times]),
         ],
     }
 

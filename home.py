@@ -58,11 +58,13 @@ def title_field(title="", block_id="title"):
     return field(block_id, "What's coming up?", element)
 
 
-def add_moment_modal(before_minutes, after_minutes, moment=None):
-    """before/after: this person's usual timings. moment: pass one to edit it."""
+def add_moment_modal(before_minutes, after_minutes, moment=None, title="", at=None):
+    """before/after: this person's usual timings. moment: pass one to edit it. title/at: filled in from a calendar."""
     when = {"type": "datetimepicker", "action_id": "value"}
     if moment:
-        when["initial_date_time"] = moment["at"]
+        title, at = moment["title"], moment["at"]
+    if at:
+        when["initial_date_time"] = at
     chosen_before = str(moment["before_minutes"] or "usual") if moment else "usual"
     quick_picks = {"type": "actions", "elements": [
         {**select({t: t for t in TEMPLATES}, action_id="pick_template"), "placeholder": text("Quick picks")}]}
@@ -75,7 +77,7 @@ def add_moment_modal(before_minutes, after_minutes, moment=None):
         "close": text("Cancel"),
         "blocks": [
             *([] if moment else [quick_picks]),
-            title_field(moment["title"] if moment else ""),
+            title_field(title),
             field("when", "When is it?", when),
             field("feeling", "How are you feeling about it?",
                   select(FEELINGS, moment["feeling"] if moment else None)),
@@ -133,11 +135,17 @@ def outcome(moment):
 MAX_LISTED = 20  # Slack allows 100 blocks on the Home tab, and each moment uses two
 
 
-def home_view(user_id, upcoming, paused, past=(), looking_back=()):
+def home_view(user_id, upcoming, paused, past=(), looking_back=(), calendar=None):
+    """calendar: "connect" to offer Google Calendar, "connected" once it is, None if it isn't set up."""
+    calendar_buttons = {"connect": [button("Connect Google Calendar", "connect_calendar")],
+                        "connected": [button("Pick from my calendar", "pick_from_calendar")]}.get(calendar, [])
+    disconnect = [button("Disconnect Google Calendar", "disconnect_calendar", confirm=confirm(
+        "Disconnect Google Calendar?", "Moments you've already added will stay.", "Disconnect"))]
     blocks = [
         section(f"Hello <@{user_id}> :wave: I'm Dost, a bot. Tell me about something coming up "
                 "and I'll check in briefly before and after. I'm not a therapist, and nobody else sees this."),
-        {"type": "actions", "elements": [button("Add a moment", "open_add_moment", style="primary")]},
+        {"type": "actions", "elements": [
+            button("Add a moment", "open_add_moment", style="primary"), *calendar_buttons]},
         {"type": "divider"},
         {"type": "header", "text": text("Upcoming moments")},
     ]
@@ -182,10 +190,11 @@ def home_view(user_id, upcoming, paused, past=(), looking_back=()):
             button("Find support", "find_support"),
             button("What I can and can't see", "privacy"),
             button("Tell a colleague", "tell_colleague"),
+            *(disconnect if calendar == "connected" else []),
             button("Delete everything", "delete_everything", style="danger", confirm=confirm(
                 "Delete everything?",
                 "This cancels every pending check-in and permanently removes all your moments, answers "
-                "and usage records. It can't be undone.",
+                "and usage records. It also disconnects Google Calendar if you connected it. It can't be undone.",
                 "Delete everything")),
         ]},
     ]
@@ -194,6 +203,47 @@ def home_view(user_id, upcoming, paused, past=(), looking_back=()):
 
 def info_modal(title, blocks):
     return {"type": "modal", "title": text(title), "close": text("Close"), "blocks": blocks}
+
+
+def calendar_message(message):
+    return info_modal("Google Calendar", [section(message)])
+
+
+def connect_modal(link):
+    return {
+        "type": "modal",
+        "callback_id": "connect_calendar",
+        "title": text("Google Calendar"),
+        "submit": text("Connect"),
+        "close": text("Cancel"),
+        "blocks": [
+            section("*This is optional.* Once connected, you can pick a coming event instead of typing it in.\n\n"
+                    "- I only look when you press *Pick from my calendar*\n"
+                    "- I ask Google only for titles and start times, though its permission would allow more\n"
+                    "- I never change your calendar, and only save the events you pick"),
+            {"type": "actions", "elements": [
+                {**button("1. Sign in with Google", "google_sign_in", style="primary"), "url": link}]},
+            field("code", "2. Type the code Google's page sends you to",
+                  {"type": "plain_text_input", "action_id": "value", "max_length": 20}),
+            context("The link and code work once and expire after 10 minutes. Don't share either of them."),
+        ],
+    }
+
+
+def calendar_modal(status, events):
+    if status == "disconnected":
+        return calendar_message("Google has ended the connection, or I can no longer use it. Nothing is wrong with your "
+                                "moments. You can connect again from my Home tab.")
+    if status == "error":
+        return calendar_message("Sorry, I couldn't reach your calendar just now. Please try again in a minute.")
+    if not events:
+        return calendar_message("There are no timed events on your main calendar in the next 7 days.")
+    return info_modal("Pick an event", [
+        section("Which one matters to you? You'll still choose how you feel about it before I save anything."),
+        *({**section(f"*{escape(e['title'] or 'No title')}*\n{slack_time(e['at'])}"),
+           "accessory": button("Choose", "choose_event", json.dumps(e))} for e in events),
+        context("Timed events from your main calendar, next 7 days. I don't save the ones you don't pick."),
+    ])
 
 
 def support_blocks():
@@ -266,14 +316,19 @@ def privacy_modal():
                 "- What Slack sends with every tap or command, such as your username and the channel "
                 "you're in. I don't use or save those\n"
                 "- A message you choose with *Talk this through*, or a draft you paste into *How might this "
-                "land?*. It is sent to Groq, an AI provider, to write a reply, and I never save it"),
+                "land?*. It is sent to Groq, an AI provider, to write a reply, and I never save it\n"
+                "- If you connect Google Calendar: titles and start times on your main calendar for the next 7 days, "
+                "only when you open the picker. Slack shows you the list, and I save only what you pick. "
+                "It never goes to Groq"),
         section("*What I can't see*\n"
                 "- Any channel, DM or message you haven't chosen to show me\n"
                 "- Your profile, email or timezone\n"
-                "- Reactions, files or who you talk to"),
+                "- Reactions, files or who you talk to\n"
+                "- Your calendar, unless you connect it. Google's permission would let me read event details too, "
+                "but I never ask for guests, descriptions, locations or links"),
         section("*Who sees your data*\nOnly you. There are no reports for managers or anyone else. "
                 "Moments and usage records are deleted after 90 days, and *Delete everything* on the "
-                "Home tab removes all of it now."),
+                "Home tab removes all of it now. A Google Calendar connection is stored encrypted until you disconnect it."),
     ])
 
 

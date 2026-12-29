@@ -157,6 +157,9 @@ def moment_modal(form, usual, now, paused=False, opening=False):
                 context(":lock: This stays between us. Nobody else sees it."),
                 field("title", "What is it?", title),
                 {**field("when", "When is it?", when), "dispatch_action": True},
+            ]),
+            {"type": "divider"},
+            rows("How you feel", [
                 # Rich text, because Slack leaves less space under it than under a section.
                 {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
                     {"type": "text", "text": "How are you feeling?", "style": {"bold": True}},

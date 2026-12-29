@@ -1,7 +1,8 @@
 import json
 from pathlib import Path
 
-from messages import BUTTONS, EXAMPLES, FEELINGS, WHERE_TO_FIND_ME, escape, slack_time
+from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, WHERE_TO_FIND_ME, escape, slack_clock,
+                      slack_time)
 
 SUPPORT = json.loads((Path(__file__).parent / "support.json").read_text(encoding="utf-8"))
 
@@ -135,28 +136,38 @@ def outcome(moment):
     return "No answer" if moment["status"] == "scheduled" else "Not asked, check-ins were paused"
 
 
-MAX_LISTED = 20  # Slack allows 100 blocks on the Home tab, and each moment uses two
+MAX_LISTED = 20  # Slack allows 100 blocks on the Home tab, and each moment uses three
 
 
-def home_view(user_id, upcoming, paused, past=(), looking_back=()):
+def next_messages(moment):
+    """When Dost will write about this moment, or None if nothing more is on its way."""
+    times = [slack_clock(moment[key]) for key in ("before_at", "after_at") if moment[key]]
+    return f"I'll message you at {' and again at '.join(times)}." if times else None
+
+
+def home_view(upcoming, paused, past=(), looking_back=()):
     blocks = [
-        section(f"Hello <@{user_id}> :wave: I'm Dost, a bot. Tell me about something coming up "
-                "and I'll check in briefly before and after. I'm not a therapist, and nobody else sees this."),
-        {"type": "actions", "elements": [button("Add a moment", "open_add_moment", style="primary")]},
+        section("Hey :wave: I'm Dost. If something big is coming up at work, tell me about it. I'll message you "
+                "right before it starts and ask how it went afterward. It stays between us."),
+        {"type": "actions", "elements": [button("Tell me what's coming up", "open_add_moment", style="primary")]},
         {"type": "divider"},
-        {"type": "header", "text": text("Upcoming moments")},
+        {"type": "header", "text": text("Coming up")},
     ]
     if not upcoming:
-        blocks.append(section("Nothing coming up. Use *Add a moment* above or from the shortcuts menu."))
+        blocks.append(section("Nothing yet. Use *Tell me what's coming up* above, "
+                              "or *Add a moment* from the shortcuts menu."))
     for m in upcoming[:MAX_LISTED]:
         # A stopped moment can't be edited: saving it would start its check-ins again.
         stopped = "\n_Check-ins stopped_" if m["stopped"] else ""
-        edit = [] if stopped else [button("Edit", "edit_moment", str(m["id"]))]
+        edit = [] if stopped else [button("Change", "edit_moment", str(m["id"]))]
+        feeling = f"{FEELING_EMOJI.get(m['feeling'], '')} {FEELINGS[m['feeling']].lower()}".strip()
+        next_up = next_messages(m)
         blocks += [
-            section(f"*{escape(m['title'])}*\n{slack_time(m['at'])} - {FEELINGS[m['feeling']]}{stopped}"),
+            section(f"*{escape(m['title'])}*\n{slack_time(m['at'])}. You said: {feeling}{stopped}"),
+            *([context(next_up)] if next_up else []),
             {"type": "actions", "elements": edit + [
-                button("Delete", "delete_moment", str(m["id"]),
-                       confirm=confirm("Delete this moment?", "Its check-ins will be cancelled.", "Delete"))]},
+                button("Remove", "delete_moment", str(m["id"]),
+                       confirm=confirm("Remove this moment?", "Its check-ins will be cancelled.", "Remove"))]},
         ]
     if len(upcoming) > MAX_LISTED:
         blocks.append(context(f"And {len(upcoming) - MAX_LISTED} more after these."))

@@ -13,6 +13,9 @@ KEEP_FOR = 90 * DAY  # long enough to look back over a quarter
 
 # A moment is active until its "after" check-in is due. Uses the stored time, so env changes don't affect old moments.
 ACTIVE = "EXISTS (SELECT 1 FROM checkins c WHERE c.moment_id = moments.id AND c.kind = 'after' AND c.post_at > ?)"
+# When a check-in will still be sent, or NULL if it was sent, skipped, stopped or paused.
+NEXT_CHECKIN = ("(SELECT MAX(c.post_at) FROM checkins c WHERE c.moment_id = moments.id AND c.kind = '{kind}'"
+                " AND c.status = 'scheduled' AND c.post_at > ?)")
 STOPPED = "EXISTS (SELECT 1 FROM checkins c WHERE c.moment_id = moments.id AND c.answer = 'stop')"
 
 
@@ -238,9 +241,10 @@ def upcoming(user_id, now=None):
     now = now or int(time.time())
     with db.connect() as conn:
         return conn.execute(
-            f"SELECT id, title, feeling, at, {STOPPED} AS stopped FROM moments"
-            f" WHERE user_id = ? AND {ACTIVE} ORDER BY at",
-            (user_id, now),
+            f"SELECT id, title, feeling, at, {STOPPED} AS stopped,"
+            f" {NEXT_CHECKIN.format(kind='before')} AS before_at, {NEXT_CHECKIN.format(kind='after')} AS after_at"
+            f" FROM moments WHERE user_id = ? AND {ACTIVE} ORDER BY at",
+            (now, now, user_id, now),
         ).fetchall()
 
 

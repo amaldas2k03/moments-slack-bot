@@ -33,7 +33,7 @@ def test_buttons_are_attached_to_scheduled_messages(client):
     moment_id = moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
     blocks = client.chat_scheduleMessage.call_args_list[0].kwargs["blocks"]
     buttons = blocks[1]["elements"]
-    assert [b["action_id"] for b in buttons] == ["breathe", "checkin:thanks", "checkin:not_now", "checkin:stop"]
+    assert [b["action_id"] for b in buttons] == ["breathe", "checkin:thanks", "checkin:stop"]
     assert buttons[1]["value"] == f"{moment_id}:before"
 
 
@@ -56,6 +56,20 @@ def test_answer_is_recorded_once_and_reply_varies_by_feeling(client):
     assert events() == ["moment_added", "answered_okay"]
 
 
+def test_an_answered_checkin_shrinks_to_the_title_and_a_reply(client):
+    moment_id = moments.add(client, "U1", "Q&A", "nervous", NOW + 2 * HOUR, now=NOW)
+    assert moments.answer(client, "U1", f"{moment_id}:after", "went_well") == (
+        "*Q&amp;A*: went well\n" + messages.REPLIES["went_well"]["nervous"])
+    # "Not now" is gone, but messages sent before that still carry the button.
+    assert messages.REPLIES["not_now"]["nervous"] in moments.answer(client, "U1", f"{moment_id}:before", "not_now")
+
+
+def test_checkins_never_put_a_day_mid_sentence():
+    for kind in ("before", "after"):
+        for feeling in (*messages.FEELINGS, messages.NO_FEELING):
+            assert "date_short_pretty" not in messages.checkin_text(kind, feeling, "Demo", NOW)
+
+
 def test_stop_on_before_cancels_the_after_message(client):
     moment_id = moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
     moments.answer(client, "U1", f"{moment_id}:before", "stop")
@@ -65,7 +79,7 @@ def test_stop_on_before_cancels_the_after_message(client):
 
 def test_other_users_cannot_answer(client):
     moment_id = moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
-    assert "deleted" in moments.answer(client, "U2", f"{moment_id}:before", "stop")
+    assert "removed" in moments.answer(client, "U2", f"{moment_id}:before", "stop")
     assert statuses(moment_id) == {"before": "scheduled", "after": "scheduled"}
 
 

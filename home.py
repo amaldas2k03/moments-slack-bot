@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, NO_FEELING, WHERE_TO_FIND_ME, escape, preview,
-                      slack_clock, slack_time)
+from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, MORE_HELP, NO_FEELING, WELCOME, WELCOME_NOTE, escape,
+                      preview, slack_clock, slack_time)
 
 SUPPORT = json.loads((Path(__file__).parent / "support.json").read_text(encoding="utf-8"))
 
@@ -34,6 +34,20 @@ def confirm(title, body, yes):
     return {"title": text(title), "text": text(body), "confirm": text(yes), "deny": text("Cancel"), "style": "danger"}
 
 
+def chips(label, buttons):
+    """Buttons side by side at their own width. On its own, an actions block in a modal stretches them into a grid."""
+    return {"type": "layout", "label": label, "rows": [
+        {"items": [{"horizontal_alignment": "start", "block": {"type": "actions", "elements": buttons}}]}]}
+
+
+def welcome_blocks():
+    return [
+        section(WELCOME),
+        {"type": "actions", "elements": [button("Tell me what's coming up", "open_add_moment", style="primary")]},
+        context(WELCOME_NOTE),
+    ]
+
+
 def select(options, initial=None, action_id="value"):
     options = [{"text": text(label), "value": value} for value, label in options.items()]
     element = {"type": "static_select", "action_id": action_id, "options": options}
@@ -47,7 +61,8 @@ def field(block_id, label, element):
 
 
 QUICK_PICKS = ["Presentation", "1:1", "Interview", "Tough talk", "Deadline"]
-FEELING_CHIPS = {"nervous": "Nervous", "dreading": "Dreading", "unsure": "Unsure", "ready": "Ready"}
+FEELING_CHIPS = {"nervous": "Nervous", "dreading": "Dreading", "unsure": "Unsure", "ready": "Ready",
+                 "excited": "Excited"}
 BEFORE_CHOICES = {"10": "10 minutes", "15": "15 minutes", "30": "30 minutes", "60": "1 hour"}
 AFTER_CHOICES = {"30": "30 minutes", "60": "1 hour", "120": "2 hours"}
 HALF_HOUR = 30 * 60
@@ -142,11 +157,10 @@ def moment_modal(form, usual, now, paused=False, opening=False):
         "blocks": [
             context(":lock: This stays between us. Nobody else sees it."),
             field(title_block(form), "What is it?", title),
-            {"type": "actions", "elements": [
-                button(pick, f"moment:pick:{i}", pick) for i, pick in enumerate(QUICK_PICKS)]},
+            chips("Common ones", [button(pick, f"moment:pick:{i}", pick) for i, pick in enumerate(QUICK_PICKS)]),
             {**field("when", "When is it?", when), "dispatch_action": True},
             section("*How are you feeling?* (optional)"),
-            {"type": "actions", "elements": feelings},
+            chips("Feelings", feelings),
             {"type": "divider"},
             *message_preview(form, usual, now, paused),
             *times,
@@ -190,7 +204,7 @@ def looking_back_line(row):
 
 def outcome(moment):
     if moment["stopped"]:
-        return "You asked me to stop"
+        return "You skipped this one"
     if moment["answer"]:
         return dict(BUTTONS["after"])[moment["answer"]]
     return "No answer" if moment["status"] == "scheduled" else "Not asked, check-ins were paused"
@@ -250,7 +264,7 @@ def home_view(upcoming, paused, past=(), looking_back=()):
                 "2. I send you one short message before and one after.\n"
                 "3. You answer with one tap, or not at all. If you go quiet, so do I."),
         section(f"*For example*\n{EXAMPLES}"),
-        section(f"*Where to find me*\n{WHERE_TO_FIND_ME}"),
+        section(f"*Other ways I can help*\n{MORE_HELP}"),
         {"type": "divider"},
         section("*Check-ins are paused.* I won't message you until you resume." if paused
                 else "*Check-ins are on.*"),

@@ -155,14 +155,15 @@ def test_quick_pick_fills_the_title_and_keeps_the_rest(app, client):
 
 def test_tapping_a_feeling_selects_it_and_tapping_again_clears_it(app, client):
     def chosen(view):
-        return [b["value"] for blk in view["blocks"] for b in blk.get("elements", []) if b.get("style") == "primary"]
+        [chips] = [b for b in view["blocks"] if b.get("label") == "Feelings"]
+        return [b["value"] for b in chips["rows"][0]["items"][0]["block"]["elements"] if b.get("style") == "primary"]
     view = tap(app, filled(feeling="none"), "moment:feeling:dreading", "dreading")
     assert chosen(view) == ["dreading"]
     assert chosen(tap(app, filled(feeling="dreading"), "moment:feeling:dreading", "dreading")) == []
 
 
 def test_the_preview_is_what_actually_gets_sent(app, client):
-    for i, feeling in enumerate(["none", "nervous", "dreading", "unsure", "ready"]):
+    for i, feeling in enumerate(["none", *home.FEELING_CHIPS]):
         at = AT + i * 2 * 86400
         shown = json.dumps(tap(app, filled(at=at, feeling=feeling, before=10, after=120), "moment:when"))
         client.chat_scheduleMessage.reset_mock()

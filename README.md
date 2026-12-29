@@ -14,23 +14,23 @@ That led to four product rules:
 
 1. **You choose what it knows.** It never reads channels or DMs. It only sees what you hand it.
 2. **Rare and timely beats frequent.** No two active moments within 24 hours of each other, two messages per moment, one-tap answers.
-3. **Silence is an answer.** "Stop" stops. Two ignored check-ins pause it automatically.
+3. **Silence is an answer.** *Skip the follow-up* means no follow-up. Two ignored check-ins pause it automatically.
 4. **Nobody else sees anything.** No manager view, no mood scores, no team reports.
 
 ## Features
 
 | Feature | How it works |
 |---|---|
-| **Add a moment** (global shortcut, `/dost add`, or *Tell me what's coming up* on the Home tab) | Title, date and time, and optionally a feeling (nervous, dreading, unsure, ready). Quick picks such as *Interview* fill in the title. The form shows when Dost will message you and what it will say, and *Change times* sets both timings for this moment. Rejects past times, times beyond Slack's 120-day scheduling limit, and moments within 24 hours of another active one (finished or stopped moments don't count). Schedules two DMs with `chat.scheduleMessage`: before and after (15 and 60 minutes unless you choose otherwise; the defaults are set in `.env`). |
+| **Add a moment** (global shortcut, `/dost add`, or *Tell me what's coming up* on the Home tab) | Title, date and time, and optionally a feeling (nervous, dreading, unsure, ready, excited). Quick picks such as *Interview* fill in the title. The form shows when Dost will message you and what it will say, and *Change times* sets both timings for this moment. Rejects past times, times beyond Slack's 120-day scheduling limit, and moments within 24 hours of another active one (finished or stopped moments don't count). Schedules two DMs with `chat.scheduleMessage`: before and after (15 and 60 minutes unless you choose otherwise; the defaults are set in `.env`). |
 | **Edit a moment** (*Change* on the Home tab) | Change anything about an upcoming moment. The new check-ins are scheduled first and the old ones cancelled after, so a Slack error leaves the original as it was. |
-| **Check-in replies** | Before: Thanks / Not now / Stop asking. After: Went well / It was okay / It was rough / Stop asking. Replies are prewritten and vary with the feeling. "Went well" offers to add another moment. No extra message is sent. If you said you were nervous or dreading it, the "before" message also has *Breathe first*. |
+| **Check-in replies** | Before: Thanks / Skip the follow-up. After: Went well / It was okay / It was rough / Rather not say. Replies are prewritten and vary with the feeling. "Went well" offers to add another moment. No extra message is sent. If you said you were nervous or dreading it, the "before" message also has *Breathe first*. |
 | **Auto-pause** | Hourly. If your last two "after" check-ins each went 24 hours with no tap, check-ins pause and you get one message saying so. |
 | **Talk this through** (message shortcut) | Safety check first, then a calm reading of the selected message and a suggested reply from Groq, for reference. Buttons switch the reply between *Calm and direct*, *Buy time* and *Set a boundary*. Below that you can write your own and press *Check how this sounds*. Nothing is saved or logged. |
 | **How might this land?** (global shortcut) | Paste a message you're about to send. Dost either says it sounds good and shows it ready to copy, or says how it may come across and suggests a kinder version, and you can change yours and check again. Same safety checks and privacy as *Talk this through*. |
 | **I need a minute** (global shortcut, `/dost minute`) | A one-minute breathing and grounding guide with a *Find support* button. Fixed text, no AI, nothing saved. |
 | **`/dost`** | `add` opens *Add a moment*, `minute` opens *I need a minute*, and anything else shows private help. |
 | **Welcome DM** | One short message the first time you open the Messages tab, unless you've already added a moment. |
-| **App Home** | Upcoming moments with how you said you felt, when Dost will message you, and *Change* and *Remove* buttons (each stays until its "after" check-in is due), your last 5 moments and how they went, *Looking back* (such as "Of 5 things you were nervous about, 4 went okay or well"), how it works and where to find things, pause/resume, *Settings* (your usual check-in times), *Tell a colleague* (text to copy and send yourself; the bot never posts it), Find support, "What I can and can't see", and Delete everything (with confirmation). |
+| **App Home** | Upcoming moments with how you said you felt, when Dost will message you, and *Change* and *Remove* buttons (each stays until its "after" check-in is due), your last 5 moments and how they went, *Looking back* (such as "Of 5 things you were nervous about, 4 went okay or well"), how it works and other ways it can help, pause/resume, *Settings* (your usual check-in times), *Tell a colleague* (text to copy and send yourself; the bot never posts it), Find support, "What I can and can't see", and Delete everything (with confirmation). |
 | **Find support** | Contacts from `support.json`: Tele-MANAS, India's national mental health helpline, then EAP and HR placeholders (clearly marked as samples). |
 | **Safety** | Every typed or selected piece of text is checked before it is saved or sent to the AI. On a match, nothing is saved, the AI is not called, and a fixed message with human support options is shown. If you picked someone else's message, it suggests reaching out to them. The AI's reply is checked the same way. Softer signs of distress, such as "hopeless", don't block anything but add a *Find support* button to the answer. Ordinary work stress doesn't. |
 
@@ -93,7 +93,7 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
 - **Slack does the scheduling.** `chat.scheduleMessage` keeps the timer, so a restart loses nothing. We store each message's `channel` and `scheduled_message_id` so it can be cancelled.
 - **Check-in statuses:** `scheduled`, `answered`, `cancelled` (stop or delete) or `paused`. Resume reschedules only `paused` ones, so a stopped moment never comes back.
 - **Cancelling has a 60-second limit.** Slack can't cancel within 60 seconds of sending. So a "before" check-in closer than that is skipped, and a refused cancel leaves the row as `scheduled`, because it really will arrive.
-- **In practice the limit is closer to 5 minutes.** In live testing, Slack accepted cancels 3-4 minutes before sending (`ok: true`) and sent the message anyway; a cancel 10 minutes ahead worked. With the default 15/60-minute timings, "Stop" on the "before" message comes about 75 minutes before the "after" one, so this only affects very short demo timings.
+- **In practice the limit is closer to 5 minutes.** In live testing, Slack accepted cancels 3-4 minutes before sending (`ok: true`) and sent the message anyway; a cancel 10 minutes ahead worked. With the default 15/60-minute timings, *Skip the follow-up* on the "before" message comes about 75 minutes before the "after" one, so this only affects very short demo timings.
 - **All or nothing when adding.** If Slack refuses one of the two messages, the other is cancelled and the moment is removed.
 - **An edit is a new moment that replaces the old one.** It reuses the same all-or-nothing code, and the old moment is only deleted once the new one is scheduled. A stopped moment can't be edited, so its check-ins can't come back by accident.
 - ***Looking back* is a sentence, not a score.** It only counts moments you answered, needs at least two with the same feeling, and is only on your own Home tab.
@@ -123,7 +123,7 @@ Requires Python 3.11+ and a Slack workspace where you can install apps.
    ```bash
    .venv/Scripts/python app.py
    ```
-7. **Demo tip:** set `BEFORE_MINUTES=2` and `AFTER_MINUTES=2` in `.env` to see both check-ins within minutes. To demo "Stop asking" cancelling the "after" message, use `AFTER_MINUTES=10` or more (see the 5-minute note under Key decisions).
+7. **Demo tip:** set `BEFORE_MINUTES=2` and `AFTER_MINUTES=2` in `.env` to see both check-ins within minutes. To demo *Skip the follow-up* cancelling the "after" message, use `AFTER_MINUTES=10` or more (see the 5-minute note under Key decisions).
 
 **Tests and tools**
 
@@ -198,7 +198,7 @@ This is one run of 15 invented messages judged by one person, so it shows how th
 
 **Safety and AI.** AI is used in two places only, *Talk this through* and *How might this land?*, and only when you ask. Check-ins, replies and safety messages are all prewritten, so every word there was chosen, not generated. Text is checked before it goes to the AI, and the AI's answer is checked before you see it. The evaluation showed the limit of that: keywords miss indirect distress.
 
-**Measurement.** Three numbers, none of which score how anyone feels: how many check-ins get a tap (is it useful?), how many answers are "Not now" or "Stop" (is it noise?), and how many people add a second moment within a week (is it worth coming back to?).
+**Measurement.** Three numbers, none of which score how anyone feels: how many check-ins get a tap (is it useful?), how many answers skip the check-in (is it noise?), and how many people add a second moment within a week (is it worth coming back to?).
 
 **User feedback.** No user feedback was gathered for this version.
 

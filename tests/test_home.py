@@ -118,6 +118,13 @@ def test_welcome_is_sent_only_once(client):
     client.chat_postMessage.assert_called_once()
 
 
+def test_welcome_is_short_and_offers_the_form(client):
+    moments.welcome(client, "U1")
+    sent = client.chat_postMessage.call_args.kwargs
+    assert len(sent["text"]) < 250 and "a bot" in sent["text"]
+    assert "open_add_moment" in json.dumps(sent["blocks"])
+
+
 def test_welcome_keeps_a_pause_and_skips_people_with_a_moment(client):
     moments.pause(client, "U1")
     moments.welcome(client, "U1")
@@ -157,7 +164,7 @@ def test_home_says_when_dost_will_message(client):
     at = NOW + 2 * HOUR
     before, after = (f"<!date^{t}^{{time}}|soon>" for t in (at - HOUR // 4, at + HOUR))
     moments.add(client, "U1", "Demo", "nervous", at, now=NOW)
-    assert "You said: :grimacing: nervous" in shown(NOW)
+    assert "You said: :cold_sweat: nervous" in shown(NOW)
     assert f"I'll message you at {before} and again at {after}." in shown(NOW)
     assert f"I'll message you at {after}." in shown(at)  # the "before" one has gone out
     moments.pause(client, "U1")
@@ -188,7 +195,7 @@ def test_past_moments_show_the_last_five_and_how_they_went(client):
     moments.add(client, "U2", "Someone else's", "nervous", NOW + DAY, now=NOW)
     past = moments.past("U1", now=NOW + 7 * DAY)
     assert [(m["title"], home.outcome(m)) for m in past] == [
-        ("M5", "No answer"), ("M4", "No answer"), ("M3", "You asked me to stop"),
+        ("M5", "No answer"), ("M4", "No answer"), ("M3", "You skipped this one"),
         ("M2", "It was rough"), ("M1", "Went well"),
     ]
 

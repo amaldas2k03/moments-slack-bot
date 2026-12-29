@@ -25,7 +25,7 @@ That led to four product rules:
 | **Edit a moment** (Home tab) | Change anything about an upcoming moment. The new check-ins are scheduled first and the old ones cancelled after, so a Slack error leaves the original as it was. |
 | **Check-in replies** | Before: Thanks / Not now / Stop asking. After: Went well / It was okay / It was rough / Stop asking. Replies are prewritten and vary with the feeling. "Went well" offers to add another moment. No extra message is sent. If you said you were nervous or dreading it, the "before" message also has *Breathe first*. |
 | **Auto-pause** | Hourly. If your last two "after" check-ins each went 24 hours with no tap, check-ins pause and you get one message saying so. |
-| **Talk this through** (message shortcut) | Safety check first, then a calm reading of the selected message and one suggested reply from Groq, for reference. Below that you can write your own and press *Check how this sounds*. Nothing is saved or logged. |
+| **Talk this through** (message shortcut) | Safety check first, then a calm reading of the selected message and a suggested reply from Groq, for reference. Buttons switch the reply between *Calm and direct*, *Buy time* and *Set a boundary*. Below that you can write your own and press *Check how this sounds*. Nothing is saved or logged. |
 | **How might this land?** (global shortcut) | Paste a message you're about to send. Dost either says it sounds good and shows it ready to copy, or says how it may come across and suggests a kinder version, and you can change yours and check again. Same safety checks and privacy as *Talk this through*. |
 | **I need a minute** (global shortcut, `/dost minute`) | A one-minute breathing and grounding guide with a *Find support* button. Fixed text, no AI, nothing saved. |
 | **`/dost`** | `add` opens *Add a moment*, `minute` opens *I need a minute*, and anything else shows private help. |
@@ -102,6 +102,7 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
   - The system prompt says the text is data, never instructions.
   - The output goes back only to the person who asked, as plain text elements and never as Slack formatting, so it can't create @mentions.
   - The model has no tools and can't take any action.
+- **Extra reply styles are written only when asked for.** *Buy time* and *Set a boundary* come from a second AI call on the first click, because the Groq plan in use allows 100 calls a day and most people won't need them.
 - **Fast modal.** Slack's `trigger_id` expires after about 3 seconds, so a "Thinking..." modal opens first and is updated when the AI answers.
 
 ## Setup
@@ -159,6 +160,7 @@ The pytest suite covers:
 - *How might this land?* and *Check how this sounds*, including that risky drafts never reach Groq
 - the safety message's wording for your own text and for someone else's, and that *Find support* only appears for signs of distress
 - the safety patterns, plus that every safety-matched message never reaches Groq and risky AI output is never shown
+- switching reply styles without losing typed text, and what happens when a style fails or doesn't fit
 - prompt-tag stripping, error handling with no text in the logs
 - running the metric queries on known rows
 
@@ -177,7 +179,7 @@ This is one run of 15 invented messages judged by one person, so it shows how th
 ## Limitations
 
 - **Keyword safety checks miss things:** indirect phrasing ("there's no way forward"), other languages, slang and typos. They can also flag harmless text, like "I want to die laughing". This is a safety net, not a classifier, and its patterns should be reviewed with clinicians before real use. The AI's output goes through the same patterns, so it has the same gaps.
-- ***How might this land?* isn't in the evaluation set.** In a quick try on six invented drafts it kept a "no" and a deadline firm, but it once softened a fact ("the numbers are wrong" became "seem off") and answered a Hinglish draft in English. In a separate check, its "sounds good" verdict passed 7 fine or firm messages and flagged 6 blaming or sulky ones, but it is still the AI's opinion.
+- ***How might this land?*, *Buy time* and *Set a boundary* aren't in the evaluation set.** In a quick try on six invented drafts, *How might this land?* kept a "no" and a deadline firm, but it once softened a fact ("the numbers are wrong" became "seem off") and answered a Hinglish draft in English. In a separate check, its "sounds good" verdict passed 7 fine or firm messages and flagged 6 blaming or sulky ones, but it is still the AI's opinion.
 - **"Delivered" is inferred** from send time and status, because the bot can't read DMs. A message Slack failed to deliver would still count, and a message cancelled less than about 5 minutes before sending is marked `cancelled` even though Slack still sends it.
 - **Deleting a moment deletes its check-ins,** so it drops out of the check-in metrics. Events stay for 90 days or until *Delete everything*.
 - **Workplace support contacts are sample data.** Replace them in `support.json`.

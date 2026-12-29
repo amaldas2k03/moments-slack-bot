@@ -87,12 +87,17 @@ def add_moment_modal(before_minutes, after_minutes, moment=None):
     }
 
 
+def with_blocks(view, blocks):
+    """An open modal with new blocks. Slack's copy of a view has extra fields that it won't take back."""
+    kept = ("type", "callback_id", "private_metadata", "title", "submit", "close")
+    return {**{key: view[key] for key in kept if view.get(key)}, "blocks": blocks}
+
+
 def with_title(view, title):
     """The open Add a moment modal with its title filled in from a quick pick."""
     # Slack keeps what was typed while the block_id stays the same, so a new title needs a new block_id.
-    blocks = [title_field(title, f"title:{title}") if b["block_id"].startswith("title") else b for b in view["blocks"]]
-    kept = ("type", "callback_id", "private_metadata", "title", "submit", "close")
-    return {**{key: view[key] for key in kept}, "blocks": blocks}
+    return with_blocks(view, [
+        title_field(title, f"title:{title}") if b["block_id"].startswith("title") else b for b in view["blocks"]])
 
 
 def settings_modal(chosen, default):
@@ -293,6 +298,59 @@ def quote(plain):
         {"type": "rich_text_quote", "elements": [{"type": "text", "text": plain}]}]}
 
 
+STYLES = {"calm": "Calm and direct", "time": "Buy time", "boundary": "Set a boundary"}
+
+
+BUTTON_VALUE = 2000  # Slack's limit
+
+
+def suggested_reply(replies, chosen, message="", note=""):
+    """One reply to refer to, with buttons to switch style. Block ids start "reply:" so swap_reply can find them.
+
+    Buttons carry what they need (the reply, or the message to write one for), so nothing is stored.
+    """
+    shown = [{**quote(replies[chosen]), "block_id": f"reply:{chosen}"}]
+    if note:
+        shown.append({**context(note), "block_id": "reply:note"})
+    buttons = []
+    for style, label in STYLES.items():
+        if style in replies:
+            buttons.append(button(label, f"reply_style:{style}", replies[style][:BUTTON_VALUE],
+                                  style="primary" if style == chosen else None))
+        elif message:
+            buttons.append(button(label, f"more_styles:{style}", message[:BUTTON_VALUE]))
+    if len(buttons) > 1:
+        shown.insert(0, {"type": "actions", "block_id": f"reply:styles:{chosen}", "elements": buttons})
+    return shown
+
+
+def loaded_replies(view):
+    buttons = [e for b in view["blocks"] if b["block_id"].startswith("reply:styles") for e in b["elements"]]
+    return {e["action_id"].split(":")[1]: e["value"] for e in buttons if e["action_id"].startswith("reply_style:")}
+
+
+def swap_reply(view, new):
+    """The open modal with a different suggested reply. Other blocks stay as they are, so typed text isn't lost."""
+    old = [i for i, b in enumerate(view["blocks"]) if b["block_id"].startswith("reply:")]
+    return with_blocks(view, [*view["blocks"][:old[0]], *new, *view["blocks"][old[-1] + 1:]])
+
+
+def with_reply_style(view, chosen):
+    return swap_reply(view, suggested_reply(loaded_replies(view), chosen))
+
+
+def with_more_styles(view, chosen, found, message):
+    """found: what llm.other_replies returned."""
+    replies = loaded_replies(view)
+    if found is None:
+        return swap_reply(view, suggested_reply(replies, "calm", message, "I couldn't write that one just now. "
+                                                                          "Please try again in a minute."))
+    replies.update(found)
+    if chosen not in found:
+        return swap_reply(view, suggested_reply(replies, "calm", note="That style doesn't really fit this message."))
+    return swap_reply(view, suggested_reply(replies, chosen))
+
+
 def support_button(result):
     """Only when the words sound like real distress. Shown on everything, it would just be noise."""
     return [{"type": "actions", "elements": [button("Find support", "find_support")]}] if result["support"] else []
@@ -331,7 +389,7 @@ def thinking_modal(title="Talk this through", above=()):
     return info_modal(title, [*above, section(":hourglass_flowing_sand: Thinking..."), context(GROQ_NOTICE)])
 
 
-def talk_modal(status, result):
+def talk_modal(status, result, message=""):
     """Talk this through: Dost's take and a reply to refer to, then a box for the person's own message."""
     title = "Talk this through"
     if status in ("safety", "safety_output"):
@@ -344,11 +402,12 @@ def talk_modal(status, result):
             section("Sorry, I couldn't think this one through just now. Please try again in a minute.")])
     # Reads like a friend replying, so no headings.
     return draft_form(title, [
-        context(":lock: Only you can see this"),
+        {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
+            {"type": "tag", "text": "Only you can see this", "color": "gray"}]}]},
         section(":thought_balloon: Okay, I had a look. Here's my take."),
         {"type": "section", "text": text(result["reading"])},
         section("If you're not sure what to reply, maybe something like:"),
-        quote(result["draft"]),
+        *suggested_reply({"calm": result["draft"]}, "calm", message),
         *support_button(result),
         context(AI_NOTICE),
         BOX_LINE,
@@ -367,7 +426,7 @@ def check_modal(status, result, draft, title, above):
     if result["ok"]:
         return info_modal(title, [
             *above,
-            section(":white_check_mark: This sounds good. You can send it as it is."),
+            {"type": "alert", "level": "success", "text": text("This sounds good. You can send it as it is.")},
             quote(draft),
             *support_button(result),
             context(AI_NOTICE),

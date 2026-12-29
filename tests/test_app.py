@@ -200,6 +200,63 @@ def test_dosts_take_stays_on_screen_through_repeated_checks(app, monkeypatch):
     assert "Fine." not in json.dumps(second)
 
 
+# --- reply styles ---
+
+FOUND = {"time": "Seen this, will come back to it.", "boundary": "Happy to help tomorrow."}
+
+
+def click(app, monkeypatch, view, action, found=None):
+    """Click a style button in an open modal and return the updated modal."""
+    ai = MagicMock(return_value=found)
+    monkeypatch.setattr(app.llm, "other_replies", ai)
+    view = {**view, "id": "V1", "hash": "x",
+            "blocks": [{"block_id": f"auto{i}", **b} for i, b in enumerate(view["blocks"])]}
+    [pressed] = [e for b in view["blocks"] if b["type"] == "actions" for e in b["elements"] if e["action_id"] == action]
+    client = MagicMock()
+    handler = app.on_reply_style if action.startswith("reply_style") else app.on_more_styles
+    handler(MagicMock(), {"view": view}, pressed, client)
+    return client.views_update.call_args.kwargs["view"], view, ai
+
+
+@pytest.fixture
+def talk():
+    return home.talk_modal("ok", {"reading": "They want an update.", "draft": "On it!", "support": False}, "Any update?")
+
+
+def shown(view):
+    [reply] = [b for b in view["blocks"] if b.get("block_id") in ("reply:calm", "reply:time", "reply:boundary")]
+    return reply["elements"][0]["elements"][0]["text"]
+
+
+def test_other_styles_load_on_the_first_click_only(app, monkeypatch, talk):
+    first, _, ai = click(app, monkeypatch, talk, "more_styles:time", FOUND)
+    ai.assert_called_once_with("Any update?")
+    assert shown(first) == FOUND["time"]
+    second, _, ai = click(app, monkeypatch, first, "reply_style:boundary")
+    ai.assert_not_called()
+    assert shown(second) == FOUND["boundary"]
+    third, _, _ = click(app, monkeypatch, second, "reply_style:calm")
+    assert shown(third) == "On it!"
+
+
+def test_switching_style_keeps_everything_else(app, monkeypatch, talk):
+    after, before, _ = click(app, monkeypatch, talk, "more_styles:time", FOUND)
+
+    def rest(view):
+        return [b for b in view["blocks"] if not b["block_id"].startswith("reply:")]
+    assert rest(after) == rest(before)  # same ids, so Slack keeps what was typed in the box
+    assert "hash" not in after and after["callback_id"] == "check_draft"
+
+
+@pytest.mark.parametrize("found, note, can_retry", [
+    (None, "try again", True), ({}, "doesn't really fit", False), ({"boundary": "No."}, "doesn't really fit", False),
+])
+def test_a_style_that_fails_or_does_not_fit_leaves_the_first_reply(app, monkeypatch, talk, found, note, can_retry):
+    after, _, _ = click(app, monkeypatch, talk, "more_styles:time", found)
+    assert shown(after) == "On it!" and note in json.dumps(after)
+    assert ("more_styles:time" in json.dumps(after)) == can_retry
+
+
 def test_a_failed_check_keeps_the_message_in_the_box(app, monkeypatch):
     _, view, _ = check_draft(app, monkeypatch, "my words", status="error")
     assert view["blocks"][-1]["element"]["initial_value"] == "my words"

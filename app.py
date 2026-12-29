@@ -215,8 +215,25 @@ def on_talk_through(ack, shortcut, client):
     ack()
     # trigger_id expires in about 3 seconds, so open a placeholder before calling the AI.
     opened = client.views_open(trigger_id=shortcut["trigger_id"], view=home.thinking_modal())
-    status, result = llm.talk_through(shortcut["message"].get("text", ""))
-    client.views_update(view_id=opened["view"]["id"], view=home.talk_modal(status, result))
+    message = shortcut["message"].get("text", "")
+    status, result = llm.talk_through(message)
+    client.views_update(view_id=opened["view"]["id"], view=home.talk_modal(status, result, message))
+
+
+@app.action(re.compile(r"^reply_style:"))
+def on_reply_style(ack, body, action, client):
+    ack()
+    view = home.with_reply_style(body["view"], action["action_id"].split(":")[1])
+    client.views_update(view_id=body["view"]["id"], view=view)
+
+
+@app.action(re.compile(r"^more_styles:"))
+def on_more_styles(ack, body, action, client):
+    ack()
+    # Asked for on the first click, not up front, because most people won't need them and Groq limits calls per day.
+    found = llm.other_replies(action["value"])
+    view = home.with_more_styles(body["view"], action["action_id"].split(":")[1], found, action["value"])
+    client.views_update(view_id=body["view"]["id"], view=view)
 
 
 # --- How might this land? Also the "Check how this sounds" button on Talk this through. ---

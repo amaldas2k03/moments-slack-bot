@@ -114,6 +114,19 @@ def test_ai_text_is_never_sent_as_slack_formatting():
         assert "using AI, so I might have read this wrong" in json.dumps(view)
 
 
+@pytest.mark.parametrize("answer, expected", [
+    ('{"time": "Will come back to this.", "boundary": "Tomorrow works."}',
+     {"time": "Will come back to this.", "boundary": "Tomorrow works."}),
+    ('{"time": "Will come back to this.", "boundary": "I want to die"}', {"time": "Will come back to this."}),
+    ('{"time": "", "boundary": ""}', {}),  # the prompt leaves out styles that don't fit
+    ('{"time": "Only one field"}', None),
+    ("not json", None),
+])
+def test_other_replies_are_checked_like_all_ai_output(groq, answer, expected):
+    groq.return_value.chat.completions.create.return_value.choices[0].message.content = answer
+    assert llm.other_replies("Any update?") == expected
+
+
 @pytest.mark.parametrize("answer, ok", [(True, True), (False, False), ("yes", False), (None, False)])
 def test_only_a_clear_yes_from_the_ai_counts_as_okay(groq, answer, ok):
     groq.return_value.chat.completions.create.return_value.choices[0].message.content = json.dumps(

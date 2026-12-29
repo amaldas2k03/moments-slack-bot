@@ -259,8 +259,7 @@ def home_view(upcoming, paused, past=(), looking_back=(), calendar=None):
         {"type": "header", "text": text("Coming up")},
     ]
     if not upcoming:
-        blocks.append(section("Nothing yet. Use *Tell me what's coming up* above, "
-                              "or *Add a moment* from the shortcuts menu."))
+        blocks.append(section("Nothing yet. Use *Tell me what's coming up* above, or type `/dost add` in any channel."))
     for m in upcoming[:MAX_LISTED]:
         # A stopped moment can't be edited: saving it would start its check-ins again.
         stopped = "\n_Check-ins stopped_" if m["stopped"] else ""

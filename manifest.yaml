@@ -22,19 +22,8 @@ features:
     display_name: Dost
     # Without this the bot looks away even while running. The dot stays green if the bot is down, so don't use it to monitor.
     always_online: true
+  # Only for messages. Anything people start themselves is in /dost, so nothing is listed twice.
   shortcuts:
-    - name: Add a moment
-      type: global
-      callback_id: add_moment
-      description: Prepare for a meeting, presentation, interview or tough conversation, and get a check-in before and after
-    - name: I need a minute
-      type: global
-      callback_id: need_a_minute
-      description: Breathe, calm down and reset with a one-minute guide
-    - name: How might this land?
-      type: global
-      callback_id: check_draft
-      description: Check the tone of a message before you send it, and get a kinder version
     - name: Talk this through
       type: message
       callback_id: talk_through
@@ -46,8 +35,8 @@ features:
   slash_commands:
     # No url: Socket Mode delivers commands over the same connection.
     - command: /dost
-      description: Add a moment, take a minute to breathe, or get help
-      usage_hint: "add | minute | help"
+      description: Add something coming up, check a message's tone, or take a minute
+      usage_hint: "add | tone | minute | help"
       should_escape: false
 oauth_config:
   scopes:

@@ -103,11 +103,11 @@ WELCOME_NOTE = "You can't type to me here. To see everything else I can do, open
 HELP = (
     "*Here's what I can do*\n"
     "• `/dost add` - tell me about something coming up\n"
+    "• `/dost tone` - see how your message might land before you send it\n"
     "• `/dost minute` - take a minute to breathe\n"
     "• `/dost help` - show this message\n"
     "• *⋮* on any message → *Talk this through* - see what it's saying and find a reply\n"
-    "• *⋮* on any message → *Check in on me* - get a check-in before and after what it's about\n"
-    "• My Home tab → *Check a message* - see how your own draft might land before you send it\n\n"
+    "• *⋮* on any message → *Check in on me* - get a check-in before and after what it's about\n\n"
     "Only you can see this."
 )
 

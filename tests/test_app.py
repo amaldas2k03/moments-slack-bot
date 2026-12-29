@@ -44,7 +44,7 @@ def run_dost(app, typed):
 
 
 @pytest.mark.parametrize("typed, title", [
-    ("add", "Got something coming up?"), (" Minute ", "Take a minute"), ("I want to die", "You're not alone"),
+    ("add", "Got something coming up?"), (" Minute ", "Take a minute"), ("tone", "How might this land?"), ("I want to die", "You're not alone"),
 ])
 def test_dost_command_opens_the_right_modal(app, typed, title):
     assert run_dost(app, typed) == ({}, title)
@@ -351,7 +351,7 @@ def test_every_shortcut_in_the_manifest_has_a_handler_and_fits_slacks_limits():
     manifest, code = root.joinpath("manifest.yaml").read_text(), root.joinpath("app.py").read_text()
     names = re.findall(r"- name: ([^#\n]+?)\s*(?:#.*)?$", manifest, re.M)
     ids = re.findall(r"callback_id: (\w+)", manifest)
-    assert len(names) == len(ids) == 5 and all(len(name) <= 24 for name in names)
+    assert names == ["Talk this through", "Check in on me"] and len(ids) == 2 and all(len(name) <= 24 for name in names)
     assert all(f'@app.shortcut("{callback_id}")' in code for callback_id in ids)
     assert len(re.search(r"^  description: (.+)$", manifest, re.M).group(1)) <= 140
 

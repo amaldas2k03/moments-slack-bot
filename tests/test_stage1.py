@@ -27,7 +27,7 @@ def test_init_adds_new_columns_to_an_existing_database(tmp_path, monkeypatch):
     db.init()  # safe to run on every start
     with db.connect() as conn:
         assert tuple(conn.execute("SELECT * FROM users").fetchone()) == ("U1", 1, 5, 0, None, None, None)
-        assert tuple(conn.execute("SELECT * FROM moments").fetchone()) == (1, "U1", "Demo", "nervous", 10, 5, None)
+        assert tuple(conn.execute("SELECT * FROM moments").fetchone()) == (1, "U1", "Demo", "nervous", 10, 5, None, None)
 
 
 def test_log_event():
@@ -38,7 +38,6 @@ def test_log_event():
 
 
 def test_home_view_says_hello():
-    view = home.home_view("U1", [], paused=False)
+    view = home.home_view([], paused=False)
     assert view["type"] == "home"
-    assert "Hello <@U1>" in view["blocks"][0]["text"]["text"]
     assert "I'm Dost" in view["blocks"][0]["text"]["text"]

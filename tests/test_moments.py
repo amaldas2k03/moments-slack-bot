@@ -65,7 +65,7 @@ def test_timing_comes_from_the_moment_then_settings_then_env(client):
     assert [r["post_at"] for r in checkins()] == [at - 60 * 60, at + 120 * 60]
     moments.add(client, "U1", "Chosen", "nervous", at + 48 * HOUR, now=NOW, before_minutes=10)
     assert checkins()[2]["post_at"] == at + 48 * HOUR - 10 * 60
-    assert moments.usual_minutes("U2") == (30, 60)
+    assert moments.usual_minutes("U2") == (15, 60)
 
 
 def test_saving_settings_keeps_a_pause(client):
@@ -81,7 +81,7 @@ def test_edit_swaps_the_scheduled_checkins(client):
     moments.add(client, "U1", "Moved", "excited", NOW + 4 * HOUR, now=NOW, replaces=old)
     cancelled = {c.kwargs["scheduled_message_id"] for c in client.chat_deleteScheduledMessage.call_args_list}
     assert cancelled == {"Q0", "Q1"}
-    assert [r["post_at"] for r in checkins()] == [NOW + 3.5 * HOUR, NOW + 5 * HOUR]
+    assert [r["post_at"] for r in checkins()] == [NOW + 3.75 * HOUR, NOW + 5 * HOUR]
     with db.connect() as conn:  # an edit isn't a second moment in the metrics
         assert conn.execute("SELECT COUNT(*) FROM events WHERE name = 'moment_added'").fetchone()[0] == 1
 
@@ -104,7 +104,7 @@ def test_schedules_before_and_after_and_stores_ids(client):
     at = NOW + 2 * HOUR
     moments.add(client, "U1", "Demo", "nervous", at, now=NOW)
     rows = checkins()
-    assert [(r["kind"], r["post_at"]) for r in rows] == [("before", at - 30 * 60), ("after", at + 60 * 60)]
+    assert [(r["kind"], r["post_at"]) for r in rows] == [("before", at - 15 * 60), ("after", at + 60 * 60)]
     assert all(r["channel"] == "D1" and r["scheduled_message_id"] and r["status"] == "scheduled" for r in rows)
     assert client.chat_scheduleMessage.call_args.kwargs["channel"] == "U1"
 

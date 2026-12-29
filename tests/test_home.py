@@ -118,6 +118,13 @@ def test_welcome_is_sent_only_once(client):
     client.chat_postMessage.assert_called_once()
 
 
+def test_welcome_is_short_and_offers_the_form(client):
+    moments.welcome(client, "U1")
+    sent = client.chat_postMessage.call_args.kwargs
+    assert len(sent["text"]) < 250 and "a bot" in sent["text"]
+    assert "open_add_moment" in json.dumps(sent["blocks"])
+
+
 def test_welcome_keeps_a_pause_and_skips_people_with_a_moment(client):
     moments.pause(client, "U1")
     moments.welcome(client, "U1")
@@ -134,7 +141,7 @@ def test_welcome_keeps_a_pause_and_skips_people_with_a_moment(client):
 def test_home_lists_upcoming_with_delete_buttons_and_slack_dates(client):
     moments.add(client, "U1", "Past", "nervous", NOW + HOUR, now=NOW)
     moments.add(client, "U1", "Future", "excited", NOW + 3 * DAY, now=NOW)
-    view = home.home_view("U1", moments.upcoming("U1", now=NOW + 2 * HOUR), paused=True)
+    view = home.home_view(moments.upcoming("U1", now=NOW + 2 * HOUR), paused=True)
     dump = json.dumps(view)
     assert "Future" in dump and "Past" not in dump
     assert f"<!date^{NOW + 3 * DAY}^" in dump
@@ -151,17 +158,31 @@ def test_moment_stays_on_home_until_its_after_checkin(client):
     assert len(moments.upcoming("U1", now=NOW + 3 * HOUR)) == 0
 
 
+def test_home_says_when_dost_will_message(client):
+    def shown(now):
+        return json.dumps(home.home_view(moments.upcoming("U1", now=now), paused=False))
+    at = NOW + 2 * HOUR
+    before, after = (f"<!date^{t}^{{time}}|soon>" for t in (at - HOUR // 4, at + HOUR))
+    moments.add(client, "U1", "Demo", "nervous", at, now=NOW)
+    assert "You said: :cold_sweat: nervous" in shown(NOW)
+    assert f"I'll message you at {before} and again at {after}." in shown(NOW)
+    assert f"I'll message you at {after}." in shown(at)  # the "before" one has gone out
+    moments.pause(client, "U1")
+    assert "I'll message you at" not in shown(NOW)
+
+
 def test_stopped_moments_cannot_be_edited(client):
     moment_id = moments.add(client, "U1", "Demo", "nervous", NOW + 2 * HOUR, now=NOW)
-    assert "edit_moment" in json.dumps(home.home_view("U1", moments.upcoming("U1", now=NOW), paused=False))
+    assert "edit_moment" in json.dumps(home.home_view(moments.upcoming("U1", now=NOW), paused=False))
     moments.answer(client, "U1", f"{moment_id}:before", "stop")
-    dump = json.dumps(home.home_view("U1", moments.upcoming("U1", now=NOW), paused=False))
+    dump = json.dumps(home.home_view(moments.upcoming("U1", now=NOW), paused=False))
     assert "edit_moment" not in dump and "Check-ins stopped" in dump
 
 
 def test_home_stays_within_slacks_100_blocks():
-    many = [{"id": i, "title": "Demo", "feeling": "nervous", "at": NOW, "stopped": 0} for i in range(1, 121)]
-    view = home.home_view("U1", many, paused=False)
+    many = [{"id": i, "title": "Demo", "feeling": "nervous", "at": NOW, "stopped": 0,
+             "before_at": None, "after_at": NOW + HOUR} for i in range(1, 121)]
+    view = home.home_view(many, paused=False)
     assert len(view["blocks"]) < 100 and "And 100 more" in json.dumps(view)
 
 
@@ -174,7 +195,7 @@ def test_past_moments_show_the_last_five_and_how_they_went(client):
     moments.add(client, "U2", "Someone else's", "nervous", NOW + DAY, now=NOW)
     past = moments.past("U1", now=NOW + 7 * DAY)
     assert [(m["title"], home.outcome(m)) for m in past] == [
-        ("M5", "No answer"), ("M4", "No answer"), ("M3", "You asked me to stop"),
+        ("M5", "No answer"), ("M4", "No answer"), ("M3", "You skipped this one"),
         ("M2", "It was rough"), ("M1", "Went well"),
     ]
 
@@ -205,7 +226,8 @@ def test_support_modal_labels_samples_and_puts_the_real_helpline_first():
 
 def test_no_button_has_an_empty_value():
     # Slack rejects the whole view if any button has value "".
-    view = home.home_view("U1", [{"id": 1, "title": "Demo", "feeling": "nervous", "at": NOW, "stopped": 0}], paused=False)
+    view = home.home_view([{"id": 1, "title": "Demo", "feeling": "nervous", "at": NOW, "stopped": 0,
+             "before_at": None, "after_at": NOW + HOUR}], paused=False)
     buttons = [e for b in view["blocks"] for e in b.get("elements", []) + [b.get("accessory") or {}]
                if e.get("type") == "button"]
     assert buttons and all(b.get("value", "x") != "" for b in buttons)

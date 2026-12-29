@@ -19,6 +19,7 @@ from test_app import app  # noqa: F401  (fixture)
 import db
 import gcal
 import home
+import messages
 import moments
 
 NOW = 1_800_000_000
@@ -218,11 +219,12 @@ def test_only_the_picked_event_is_saved_and_only_after_save(app, google, caplog)
         app.on_choose_event(MagicMock(), {"user": {"id": "U1"}, "view": {"id": "V1"}}, choose, client)
     assert database() == before and "Picked" not in caplog.text and "Private" not in caplog.text
     form = client.views_update.call_args.kwargs["view"]
-    fields = {b.get("block_id"): b["element"] for b in form["blocks"] if b["type"] == "input"}
-    assert fields["title"]["initial_value"] == "Picked one"
+    fields = {b["block_id"]: b["element"] for b in form["blocks"] if b["type"] == "input"}
+    assert fields["title:0"]["initial_value"] == "Picked one"
     assert fields["when"]["initial_date_time"] == NOW + 86400
-    assert "initial_option" not in fields["feeling"]  # you still choose this
-    assert form["callback_id"] == "add_moment" and form["private_metadata"] == ""  # the usual checks, as a new moment
+    kept = json.loads(form["private_metadata"])
+    assert kept["id"] is None and kept["feeling"] == messages.NO_FEELING  # a new moment; the feeling is still yours
+    assert form["callback_id"] == "add_moment"  # so submitting it runs the usual checks
 
 
 def test_a_full_picker_fits_slacks_limits(app, google):  # noqa: F811
@@ -313,11 +315,11 @@ def test_without_google_settings_home_is_unchanged(app, monkeypatch):  # noqa: F
     monkeypatch.delenv("GOOGLE_CLIENT_ID")
     client = MagicMock()
     app.publish_home(client, "U1")
-    assert client.views_publish.call_args.kwargs["view"] == home.home_view("U1", [], False)
+    assert client.views_publish.call_args.kwargs["view"] == home.home_view([], False)
     assert '_calendar"' not in view_of(client.views_publish)
 
 
 def test_confirm_text_fits_slacks_300_characters():
-    confirms = [b["confirm"] for block in home.home_view("U1", [], False, calendar="connected")["blocks"]
+    confirms = [b["confirm"] for block in home.home_view([], False, calendar="connected")["blocks"]
                 for b in block.get("elements", []) if "confirm" in b]
     assert len(confirms) == 2 and all(len(c["text"]["text"]) <= 300 for c in confirms)

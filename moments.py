@@ -4,6 +4,7 @@ import time
 from slack_sdk.errors import SlackApiError
 
 import db
+import home
 import messages
 
 DAY = 24 * 60 * 60
@@ -13,12 +14,15 @@ KEEP_FOR = 90 * DAY  # long enough to look back over a quarter
 
 # A moment is active until its "after" check-in is due. Uses the stored time, so env changes don't affect old moments.
 ACTIVE = "EXISTS (SELECT 1 FROM checkins c WHERE c.moment_id = moments.id AND c.kind = 'after' AND c.post_at > ?)"
+# When a check-in will still be sent, or NULL if it was sent, skipped, stopped or paused.
+NEXT_CHECKIN = ("(SELECT MAX(c.post_at) FROM checkins c WHERE c.moment_id = moments.id AND c.kind = '{kind}'"
+                " AND c.status = 'scheduled' AND c.post_at > ?)")
 STOPPED = "EXISTS (SELECT 1 FROM checkins c WHERE c.moment_id = moments.id AND c.answer = 'stop')"
 
 
 def default_minutes():
     """(before, after) for anyone who hasn't chosen. Read on each call so .env changes and tests apply."""
-    return int(os.environ.get("BEFORE_MINUTES", 30)), int(os.environ.get("AFTER_MINUTES", 60))
+    return int(os.environ.get("BEFORE_MINUTES", 15)), int(os.environ.get("AFTER_MINUTES", 60))
 
 
 def settings(user_id):
@@ -41,10 +45,10 @@ def usual_minutes(user_id):
     return tuple(chosen or default for chosen, default in zip(settings(user_id), default_minutes()))
 
 
-def validate(user_id, at, now=None, ignore_id=None):
+def validate(user_id, at, now=None, ignore_id=None, after_minutes=None):
     """Return an error message for the modal, or None if the time is fine. ignore_id: the moment being edited."""
     now = now or int(time.time())
-    after = usual_minutes(user_id)[1] * 60
+    after = (after_minutes or usual_minutes(user_id)[1]) * 60
     if at <= now:
         return "That time has already passed."
     if at + after > now + MAX_AHEAD:
@@ -60,18 +64,20 @@ def validate(user_id, at, now=None, ignore_id=None):
     return None
 
 
-def add(client, user_id, title, feeling, at, now=None, before_minutes=None, replaces=None):
+def add(client, user_id, title, feeling, at, now=None, before_minutes=None, after_minutes=None,
+        replaces=None):
     """Save the moment and schedule its check-ins. Undo everything if Slack refuses.
 
     To edit, pass the old moment's id as replaces: it is only deleted once the new one is fully scheduled.
     """
     now = now or int(time.time())
     usual_before, usual_after = usual_minutes(user_id)
-    before, after = (before_minutes or usual_before) * 60, usual_after * 60
+    before, after = (before_minutes or usual_before) * 60, (after_minutes or usual_after) * 60
     with db.connect() as conn:
         moment_id = conn.execute(
-            "INSERT INTO moments (user_id, title, feeling, at, created_at, before_minutes) VALUES (?, ?, ?, ?, ?, ?)",
-            (user_id, title, feeling, at, now, before_minutes),
+            "INSERT INTO moments (user_id, title, feeling, at, created_at, before_minutes, after_minutes)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user_id, title, feeling, at, now, before_minutes, after_minutes),
         ).lastrowid
     paused = is_paused(user_id)
     try:
@@ -140,7 +146,7 @@ def answer(client, user_id, value, choice, now=None):
             (int(moment_id), kind),
         ).fetchone()
     if row is None or row["user_id"] != user_id or choice not in messages.REPLIES:
-        return "This moment has been changed or deleted."
+        return "This one was changed or removed, so there's nothing to answer."
     if row["status"] == "scheduled":  # first tap counts; later taps just re-show the reply
         with db.connect() as conn:
             conn.execute(
@@ -150,8 +156,7 @@ def answer(client, user_id, value, choice, now=None):
         db.log_event(user_id, f"answered_{choice}")
     if choice == "stop":
         cancel_pending(client, int(moment_id))
-    question = messages.checkin_text(kind, row["feeling"], row["title"], row["at"])
-    return f"{question}\n\n_{messages.REPLIES[choice][row['feeling']]}_"
+    return messages.answered_text(kind, choice, row["feeling"], row["title"], row["at"])
 
 
 def pause(client, user_id):
@@ -230,7 +235,7 @@ def welcome(client, user_id):
         ).rowcount
         has_moment = conn.execute("SELECT 1 FROM moments WHERE user_id = ?", (user_id,)).fetchone()
     if first_time and not has_moment:
-        client.chat_postMessage(channel=user_id, text=messages.WELCOME)
+        client.chat_postMessage(channel=user_id, text=messages.WELCOME, blocks=home.welcome_blocks())
 
 
 def upcoming(user_id, now=None):
@@ -238,9 +243,10 @@ def upcoming(user_id, now=None):
     now = now or int(time.time())
     with db.connect() as conn:
         return conn.execute(
-            f"SELECT id, title, feeling, at, {STOPPED} AS stopped FROM moments"
-            f" WHERE user_id = ? AND {ACTIVE} ORDER BY at",
-            (user_id, now),
+            f"SELECT id, title, feeling, at, {STOPPED} AS stopped,"
+            f" {NEXT_CHECKIN.format(kind='before')} AS before_at, {NEXT_CHECKIN.format(kind='after')} AS after_at"
+            f" FROM moments WHERE user_id = ? AND {ACTIVE} ORDER BY at",
+            (now, now, user_id, now),
         ).fetchall()
 
 
@@ -267,7 +273,7 @@ def looking_back(user_id):
         return conn.execute(
             "SELECT feeling, COUNT(*) AS total, SUM(answer IN ('went_well', 'okay')) AS good FROM moments"
             " JOIN checkins ON checkins.moment_id = moments.id AND kind = 'after'"
-            " WHERE user_id = ? AND answer IN ('went_well', 'okay', 'rough')"
+            " WHERE user_id = ? AND answer IN ('went_well', 'okay', 'rough') AND feeling != 'none'"
             " GROUP BY feeling HAVING total >= 2 ORDER BY total DESC",
             (user_id,),
         ).fetchall()

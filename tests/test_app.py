@@ -41,7 +41,7 @@ def run_dost(app, typed):
 
 
 @pytest.mark.parametrize("typed, title", [
-    ("add", "Add a moment"), (" Minute ", "Take a minute"), ("I want to die", "You're not alone"),
+    ("add", "Got something coming up?"), (" Minute ", "Take a minute"), ("I want to die", "You're not alone"),
 ])
 def test_dost_command_opens_the_right_modal(app, typed, title):
     assert run_dost(app, typed) == ({}, title)
@@ -61,7 +61,7 @@ def test_only_the_messages_tab_sends_a_welcome(app):
 
 
 @pytest.mark.parametrize("choice, expected", [
-    ("went_well", "open_add_moment"), ("rough", "find_support"), ("okay", None), ("stop", None),
+    ("went_well", "open_add_moment"), ("rough", None), ("okay", None), ("stop", None),
 ])
 def test_follow_up_button_depends_on_the_answer(app, choice, expected):
     respond = MagicMock()
@@ -91,13 +91,27 @@ def test_tell_a_colleague_shows_a_link_and_posts_nothing(app):
 AT = 1_900_000_000
 
 
-def submit(app, client, title="Demo", at=AT, before="usual", editing="", title_block="title"):
-    choice = lambda value: {"value": {"selected_option": {"value": value}}}  # noqa: E731
-    values = {title_block: {"value": {"value": title}}, "when": {"value": {"selected_date_time": at}},
-              "feeling": choice("nervous"), "before": choice(before)}
+def filled(title="Demo", at=AT, before=None, after=None, editing=None, feeling="nervous", pick=0, times=False):
+    """An open moment form as Slack sends it back."""
+    choice = lambda m: {"v": {"selected_option": {"value": str(m or "usual")}}}  # noqa: E731
+    values = {f"title:{pick}": {"value": {"value": title}}, "when": {"moment:when": {"selected_date_time": at}}}
+    if times:
+        values.update(before=choice(before), after=choice(after))
+    kept = {"id": editing, "feeling": feeling, "before": before, "after": after, "times": times, "pick": pick}
+    return {"id": "V1", "private_metadata": json.dumps(kept), "state": {"values": values}}
+
+
+def submit(app, client, **form):
     ack = MagicMock()
-    app.submit_moment(ack, {"user": {"id": "U1"}}, {"private_metadata": editing, "state": {"values": values}}, client)
+    app.submit_moment(ack, {"user": {"id": "U1"}}, filled(**form), client)
     return ack.call_args.kwargs
+
+
+def tap(app, form, action_id, value=None):
+    """Tap something in the form and return the form Slack is asked to show."""
+    client = MagicMock()
+    app.on_moment_form(MagicMock(), {"user": {"id": "U1"}, "view": form}, {"action_id": action_id, "value": value}, client)
+    return client.views_update.call_args.kwargs["view"]
 
 
 @pytest.fixture
@@ -113,7 +127,7 @@ def test_editing_from_the_form_replaces_the_moment(app, client):
     assert submit(app, client) == {}
     old = moments.upcoming("U1")[0]["id"]
     # An hour later would clash with the 24-hour rule if the moment being edited counted.
-    assert submit(app, client, title="Changed", at=AT + 3600, before="10", editing=str(old)) == {}
+    assert submit(app, client, title="Changed", at=AT + 3600, before=10, editing=old) == {}
     [moment] = moments.upcoming("U1")
     assert (moment["title"], moment["at"]) == ("Changed", AT + 3600)
     assert moments.get("U1", moment["id"])["before_minutes"] == 10
@@ -122,26 +136,79 @@ def test_editing_from_the_form_replaces_the_moment(app, client):
 def test_an_edited_title_is_safety_checked(app, client):
     submit(app, client)
     old = moments.upcoming("U1")[0]["id"]
-    assert submit(app, client, title="I want to die", editing=str(old))["view"]["title"]["text"] == "You're not alone"
+    assert submit(app, client, title="I want to die", editing=old)["view"]["title"]["text"] == "You're not alone"
     assert moments.upcoming("U1")[0]["title"] == "Demo"
 
 
 def test_errors_point_at_the_title_block_even_after_a_quick_pick(app, client):
-    assert "title:Interview" in submit(app, client, title="  ", title_block="title:Interview")["errors"]
+    assert "title:1" in submit(app, client, title="  ", pick=1)["errors"]
 
 
-def test_quick_pick_fills_the_title_and_keeps_the_rest(app):
-    view = home.add_moment_modal(30, 60)
-    for i, block in enumerate(view["blocks"]):
-        block.setdefault("block_id", str(i))  # Slack adds these
-    client = MagicMock()
-    app.on_pick_template(MagicMock(), {"view": {**view, "id": "V1", "hash": "x"}},
-                         {"selected_option": {"value": "Interview"}}, client)
-    new = client.views_update.call_args.kwargs["view"]
-    assert "id" not in new and len(new["blocks"]) == len(view["blocks"])
-    assert new["blocks"][1]["element"]["initial_value"] == "Interview"
-    assert new["blocks"][1]["block_id"] != "title"  # or Slack would keep showing the old text
-    assert new["blocks"][2:] == view["blocks"][2:]
+def test_quick_pick_fills_the_title_and_keeps_the_rest(app, client):
+    view = tap(app, filled(title="half typed", feeling="ready"), "moment:pick:2", "Interview")
+    title = next(b for b in view["blocks"] if b.get("block_id", "").startswith("title"))
+    assert title["element"]["initial_value"] == "Interview"
+    assert title["block_id"] == "title:1"  # or Slack would keep showing the old text
+    dump = json.dumps(view)
+    assert f'"initial_date_time": {AT}' in dump and json.loads(view["private_metadata"])["feeling"] == "ready"
+
+
+def test_tapping_a_feeling_selects_it_and_tapping_again_clears_it(app, client):
+    def chosen(view):
+        [chips] = [b for b in view["blocks"] if b.get("label") == "Feelings"]
+        return [b["value"] for b in chips["rows"][0]["items"][0]["block"]["elements"] if b.get("style") == "primary"]
+    view = tap(app, filled(feeling="none"), "moment:feeling:dreading", "dreading")
+    assert chosen(view) == ["dreading"]
+    assert chosen(tap(app, filled(feeling="dreading"), "moment:feeling:dreading", "dreading")) == []
+
+
+def test_the_preview_is_what_actually_gets_sent(app, client):
+    for i, feeling in enumerate(["none", *home.FEELING_CHIPS]):
+        at = AT + i * 2 * 86400
+        shown = json.dumps(tap(app, filled(at=at, feeling=feeling, before=10, after=120), "moment:when"))
+        client.chat_scheduleMessage.reset_mock()
+        assert submit(app, client, at=at, feeling=feeling, before=10, after=120) == {}
+        sent = [c.kwargs for c in client.chat_scheduleMessage.call_args_list]
+        assert [m["post_at"] for m in sent] == [at - 600, at + 7200]
+        for kind, message in zip(("before", "after"), sent):
+            assert f"<!date^{message['post_at']}^" in shown
+            words = messages.preview(kind, feeling)
+            assert words in message["text"] and json.dumps(words)[1:-1] in shown
+
+
+def test_the_preview_leaves_out_messages_that_wont_be_sent(app, client):
+    now = AT - 5 * 86400
+    soon = json.dumps(tap(app, filled(at=now + 300), "moment:when"))
+    assert messages.preview("before", "nervous") not in soon and messages.preview("after", "nervous") in soon
+    moments.pause(client, "U1")
+    assert "Check-ins are paused" in json.dumps(tap(app, filled(), "moment:when"))
+
+
+def test_change_times_shows_both_timings(app, client):
+    blocks = {b.get("block_id") for b in tap(app, filled(), "moment:times")["blocks"]}
+    assert {"before", "after"} <= blocks
+    submit(app, client, before=10, after=30, times=True)
+    moment = moments.get("U1", moments.upcoming("U1")[0]["id"])
+    assert (moment["before_minutes"], moment["after_minutes"]) == (10, 30)
+
+
+def test_the_form_opens_with_a_time_that_leaves_room_for_the_first_message(app, client):
+    form = home.new_form((15, 60), AT)
+    assert form["at"] % 1800 == 0 and AT < form["at"] - 15 * 60 <= AT + 1800 + 60
+
+
+def test_editing_keeps_an_old_feeling_and_its_timings(app, client):
+    submit(app, client, feeling="excited", before=10, after=30)
+    moment = moments.get("U1", moments.upcoming("U1")[0]["id"])
+    kept = json.loads(app.moment_view("U1", moment=moment)["private_metadata"])
+    assert (kept["feeling"], kept["before"], kept["after"]) == ("excited", 10, 30)
+
+
+def test_the_form_fits_slacks_limits(app, client):
+    view = tap(app, filled(), "moment:times")
+    assert all(len(view[key]["text"]) <= 24 for key in ("title", "submit", "close"))
+    ids = [b["block_id"] for b in view["blocks"] if "block_id" in b]
+    assert len(ids) == len(set(ids))
 
 
 def test_settings_form_saves_the_choices(app):
@@ -153,25 +220,118 @@ def test_settings_form_saves_the_choices(app):
 
 # --- How might this land? ---
 
-def check_draft(app, monkeypatch, draft):
-    ai = MagicMock(return_value=("ok", {"reading": "Sounds sharp.", "draft": "Could you take a look?"}))
+def reading(ok=False, support=False):
+    return {"reading": "Sounds sharp.", "draft": "Could you take a look?", "ok": ok, "support": support}
+
+
+def check_draft(app, monkeypatch, draft, status="ok", ok=False, opened=None):
+    """Type draft into the box of an open form and press the button."""
+    ai = MagicMock(return_value=(status, reading(ok) if status == "ok" else None))
     monkeypatch.setattr(app.llm, "talk_through", ai)
+    view = opened or home.draft_modal()
+    blocks = [{"block_id": f"auto{i}", **b} for i, b in enumerate(view["blocks"])]  # Slack adds these
     ack, client = MagicMock(), MagicMock()
-    app.submit_check_draft(ack, {"id": "V1", "state": {"values": {"draft": {"value": {"value": draft}}}}}, client)
-    return ack.call_args.kwargs, client, ai
+    app.submit_check_draft(ack, {"id": "V1", "title": view["title"], "blocks": blocks,
+                                 "state": {"values": {"xK3": {"value": {"value": draft}}}}}, client)
+    updated = client.views_update.call_args
+    return ack.call_args.kwargs, updated and updated.kwargs["view"], ai
 
 
-def test_draft_gets_a_reading_and_a_kinder_version(app, monkeypatch):
-    ack, client, ai = check_draft(app, monkeypatch, "Why is this late AGAIN")
+def test_a_message_that_might_land_badly_can_be_changed_and_checked_again(app, monkeypatch):
+    ack, view, ai = check_draft(app, monkeypatch, "Why is this late AGAIN")
     assert ack["response_action"] == "update"
     ai.assert_called_once_with("Why is this late AGAIN", app.llm.DRAFT_PROMPT)
-    dump = json.dumps(client.views_update.call_args.kwargs["view"])
-    assert "soften it a little" in dump and "Could you take a look?" in dump
+    dump = json.dumps(view)
+    assert "Sounds sharp." in dump and "Could you take a look?" in dump and "sounds good" not in dump
+    [box] = [b for b in view["blocks"] if b["type"] == "input"]
+    assert box["element"]["initial_value"] == "Why is this late AGAIN"
+    assert "block_id" not in box  # a fixed id could make Slack restore older text
+    assert len(view["submit"]["text"]) <= 24  # Slack's limit
+
+
+def test_a_good_message_is_shown_ready_to_copy(app, monkeypatch):
+    _, view, _ = check_draft(app, monkeypatch, "On it, thanks!", ok=True)
+    dump = json.dumps(view)
+    assert "This sounds good" in dump and "On it, thanks!" in dump and "Could you take a look?" not in dump
+    assert "submit" not in view
+
+
+def test_dosts_take_stays_on_screen_through_repeated_checks(app, monkeypatch):
+    talk = home.talk_modal("ok", {"reading": "They want an update.", "draft": "On it!", "support": False})
+    [box] = [b for b in talk["blocks"] if b["type"] == "input"]
+    assert "initial_value" not in box["element"]  # the suggestion is only for reference
+    ack, first, _ = check_draft(app, monkeypatch, "Fine.", opened=talk)
+    _, second, _ = check_draft(app, monkeypatch, "Okay, on it.", opened=first)
+    for view in (ack["view"], first, second):
+        assert json.dumps(view).count("They want an update.") == 1 and view["title"]["text"] == "Talk this through"
+    assert "Fine." not in json.dumps(second)
+
+
+# --- reply styles ---
+
+FOUND = {"time": "Seen this, will come back to it.", "boundary": "Happy to help tomorrow."}
+
+
+def click(app, monkeypatch, view, action, found=None):
+    """Click a style button in an open modal and return the updated modal."""
+    ai = MagicMock(return_value=found)
+    monkeypatch.setattr(app.llm, "other_replies", ai)
+    view = {**view, "id": "V1", "hash": "x",
+            "blocks": [{"block_id": f"auto{i}", **b} for i, b in enumerate(view["blocks"])]}
+    [pressed] = [e for b in view["blocks"] if b["type"] == "actions" for e in b["elements"] if e["action_id"] == action]
+    client = MagicMock()
+    handler = app.on_reply_style if action.startswith("reply_style") else app.on_more_styles
+    handler(MagicMock(), {"view": view}, pressed, client)
+    return client.views_update.call_args.kwargs["view"], view, ai
+
+
+@pytest.fixture
+def talk():
+    return home.talk_modal("ok", {"reading": "They want an update.", "draft": "On it!", "support": False}, "Any update?")
+
+
+def shown(view):
+    [reply] = [b for b in view["blocks"] if b.get("block_id") in ("reply:calm", "reply:time", "reply:boundary")]
+    return reply["elements"][0]["elements"][0]["text"]
+
+
+def test_other_styles_load_on_the_first_click_only(app, monkeypatch, talk):
+    first, _, ai = click(app, monkeypatch, talk, "more_styles:time", FOUND)
+    ai.assert_called_once_with("Any update?")
+    assert shown(first) == FOUND["time"]
+    second, _, ai = click(app, monkeypatch, first, "reply_style:boundary")
+    ai.assert_not_called()
+    assert shown(second) == FOUND["boundary"]
+    third, _, _ = click(app, monkeypatch, second, "reply_style:calm")
+    assert shown(third) == "On it!"
+
+
+def test_switching_style_keeps_everything_else(app, monkeypatch, talk):
+    after, before, _ = click(app, monkeypatch, talk, "more_styles:time", FOUND)
+
+    def rest(view):
+        return [b for b in view["blocks"] if not b["block_id"].startswith("reply:")]
+    assert rest(after) == rest(before)  # same ids, so Slack keeps what was typed in the box
+    assert "hash" not in after and after["callback_id"] == "check_draft"
+
+
+@pytest.mark.parametrize("found, note, can_retry", [
+    (None, "try again", True), ({}, "doesn't really fit", False), ({"boundary": "No."}, "doesn't really fit", False),
+])
+def test_a_style_that_fails_or_does_not_fit_leaves_the_first_reply(app, monkeypatch, talk, found, note, can_retry):
+    after, _, _ = click(app, monkeypatch, talk, "more_styles:time", found)
+    assert shown(after) == "On it!" and note in json.dumps(after)
+    assert ("more_styles:time" in json.dumps(after)) == can_retry
+
+
+def test_a_failed_check_keeps_the_message_in_the_box(app, monkeypatch):
+    _, view, _ = check_draft(app, monkeypatch, "my words", status="error")
+    assert view["blocks"][-1]["element"]["initial_value"] == "my words"
 
 
 @pytest.mark.parametrize("draft", ["I want to die", "   "])
 def test_risky_or_empty_drafts_never_reach_the_ai(app, monkeypatch, draft):
-    ack, client, ai = check_draft(app, monkeypatch, draft)
+    ack, view, ai = check_draft(app, monkeypatch, draft)
     ai.assert_not_called()
-    client.views_update.assert_not_called()
-    assert "errors" in ack or ack["view"]["title"]["text"] == "You're not alone"
+    assert view is None
+    assert "xK3" in ack.get("errors", {}) or ack["view"]["title"]["text"] == "You're not alone"

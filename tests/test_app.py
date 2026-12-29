@@ -92,10 +92,11 @@ def test_tell_a_colleague_shows_a_link_and_posts_nothing(app):
 AT = 1_900_000_000
 
 
-def filled(title="Demo", at=AT, before=None, after=None, editing=None, feeling="nervous", times=False):
+def filled(title="Demo", at=AT, before=None, after=None, editing=None, feeling="nervous", times=False, note=""):
     """An open moment form as Slack sends it back."""
     choice = lambda m: {"v": {"selected_option": {"value": str(m or "usual")}}}  # noqa: E731
-    values = {"title": {"value": {"value": title}}, "when": {"moment:when": {"selected_date_time": at}}}
+    values = {"title": {"value": {"value": title}}, "when": {"moment:when": {"selected_date_time": at}},
+              "note": {"value": {"value": note or None}}}
     if times:
         values.update(before=choice(before), after=choice(after))
     kept = {"id": editing, "feeling": feeling, "before": before, "after": after, "times": times}
@@ -163,24 +164,104 @@ def test_everything_in_the_form_shares_one_left_edge(app, client):
         assert all(len(b["rows"]) <= 5 for b in view["blocks"] if b["type"] == "layout")  # Slack's limit
 
 
-def test_the_preview_is_what_actually_gets_sent(app, client):
-    for i, feeling in enumerate(["none", *home.FEELING_CHIPS]):
-        at = AT + i * 2 * 86400
-        shown = json.dumps(tap(app, filled(at=at, feeling=feeling, before=10, after=120), "moment:when"))
-        client.chat_scheduleMessage.reset_mock()
-        assert submit(app, client, at=at, feeling=feeling, before=10, after=120) == {}
-        sent = [c.kwargs for c in client.chat_scheduleMessage.call_args_list]
-        assert [m["post_at"] for m in sent] == [at - 600, at + 7200]
-        for kind, message in zip(("before", "after"), sent):
-            assert f"<!date^{message['post_at']}^" in shown
-            words = messages.preview(kind, feeling)
-            assert words in message["text"] and json.dumps(words)[1:-1] in shown
+def test_the_preview_shows_when_messages_are_sent(app, client):
+    shown = json.dumps(tap(app, filled(before=10, after=120), "moment:when"))
+    assert submit(app, client, before=10, after=120) == {}
+    sent = [c.kwargs["post_at"] for c in client.chat_scheduleMessage.call_args_list]
+    assert sent == [AT - 600, AT + 7200] and all(f"<!date^{post_at}^" in shown for post_at in sent)
+
+
+LINES = {"before": "Stick those numbers on a post-it!", "after": "Did the numbers behave?"}
+
+
+@pytest.fixture
+def ai(app, monkeypatch):
+    write = MagicMock(return_value=dict(LINES))
+    monkeypatch.setattr(app.llm, "checkin_lines", write)
+    return write
+
+
+def sent_text(client):
+    return [c.kwargs["text"] for c in client.chat_scheduleMessage.call_args_list]
+
+
+def test_a_note_gets_check_ins_written_for_it(app, client, ai):
+    submit(app, client, note="I'll blank on the numbers")
+    ai.assert_called_once_with("Demo", "Nervous", "I'll blank on the numbers")
+    assert sent_text(client) == list(LINES.values())
+
+
+def test_without_a_note_nothing_goes_to_the_ai(app, client, ai):
+    submit(app, client)
+    ai.assert_not_called()
+    assert sent_text(client) == [messages.BEFORE["nervous"], messages.AFTER["nervous"]]
+
+
+def test_if_the_ai_fails_the_prewritten_ones_are_sent(app, client, ai):
+    ai.return_value = {}
+    submit(app, client, note="numbers")
+    assert sent_text(client) == [messages.BEFORE["nervous"], messages.AFTER["nervous"]]
+
+
+def test_a_risky_note_is_not_saved_or_sent_to_the_ai(app, client, ai):
+    assert submit(app, client, note="I want to die")["view"]["title"]["text"] == "You're not alone"
+    ai.assert_not_called()
+    assert moments.upcoming("U1") == []
+
+
+def test_editing_only_the_time_keeps_the_same_words(app, client, ai):
+    submit(app, client, note="numbers")
+    old = moments.upcoming("U1")[0]["id"]
+    client.chat_scheduleMessage.reset_mock()
+    submit(app, client, note="numbers", at=AT + 3600, editing=old)
+    ai.assert_called_once()
+    assert sent_text(client) == list(LINES.values())
+    submit(app, client, note="something else", editing=moments.upcoming("U1")[0]["id"])
+    assert ai.call_count == 2
+
+
+def test_written_check_ins_survive_a_pause(app, client, ai):
+    submit(app, client, note="numbers")
+    moments.pause(client, "U1")
+    client.chat_scheduleMessage.reset_mock()
+    moments.resume(client, "U1")
+    assert sent_text(client) == list(LINES.values())
+
+
+def test_a_failed_save_after_the_form_closes_is_reported(app, client, ai):
+    client.chat_scheduleMessage.side_effect = app.SlackApiError("no", {"error": "x"})
+    submit(app, client, note="numbers")
+    assert "couldn't save *Demo*" in client.chat_postMessage.call_args.kwargs["text"]
+    assert moments.upcoming("U1") == []
+
+
+def test_a_distressed_note_gets_a_support_button_and_no_banter(app, client, monkeypatch):
+    ask = MagicMock()
+    monkeypatch.setattr(app.llm, "ask_groq", ask)
+    submit(app, client, note="I feel hopeless about this")
+    ask.assert_not_called()
+    assert all("find_support" in json.dumps(c.kwargs["blocks"]) for c in client.chat_scheduleMessage.call_args_list)
+
+
+@pytest.mark.parametrize("reply, kept", [
+    ({"before": "Go — now", "after": "Well?"}, {"before": "Go, now", "after": "Well?"}),
+    ({"before": "", "after": "Well?"}, {}), ({"before": "x" * 300, "after": "Well?"}, {}), ({"before": "Go"}, {}),
+    ({"before": "See https://x.y", "after": "Well?"}, {}), ({"before": "I want to die", "after": "Well?"}, {}),
+])
+def test_only_usable_ai_check_ins_are_kept(app, monkeypatch, reply, kept):
+    monkeypatch.setattr(app.llm, "ask_groq", lambda *a, **k: reply)
+    assert app.llm.checkin_lines("Demo", "Nervous", "numbers") == kept
+
+
+def test_the_form_says_where_the_note_goes(app, client):
+    [note] = [b for b in flat(app.moment_view("U1")) if b.get("block_id") == "note"]
+    assert "Groq" in note["hint"]["text"] and note["optional"]
 
 
 def test_the_preview_leaves_out_messages_that_wont_be_sent(app, client):
     now = AT - 5 * 86400
     soon = json.dumps(tap(app, filled(at=now + 300), "moment:when"))
-    assert messages.preview("before", "nervous") not in soon and messages.preview("after", "nervous") in soon
+    assert "To wish you luck" not in soon and "To ask how it went" in soon
     moments.pause(client, "U1")
     assert "Check-ins are paused" in json.dumps(tap(app, filled(), "moment:when"))
 

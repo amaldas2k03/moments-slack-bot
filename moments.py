@@ -6,6 +6,7 @@ from slack_sdk.errors import SlackApiError
 import db
 import home
 import messages
+import safety
 
 DAY = 24 * 60 * 60
 MAX_AHEAD = 120 * DAY  # Slack's limit for chat.scheduleMessage
@@ -65,19 +66,21 @@ def validate(user_id, at, now=None, ignore_id=None, after_minutes=None):
 
 
 def add(client, user_id, title, feeling, at, now=None, before_minutes=None, after_minutes=None,
-        replaces=None):
+        replaces=None, note=None, lines=None):
     """Save the moment and schedule its check-ins. Undo everything if Slack refuses.
 
+    note: what's on their mind. lines: the check-ins written from it, {"before": ..., "after": ...}.
     To edit, pass the old moment's id as replaces: it is only deleted once the new one is fully scheduled.
     """
-    now = now or int(time.time())
+    now, lines = now or int(time.time()), lines or {}
     usual_before, usual_after = usual_minutes(user_id)
     before, after = (before_minutes or usual_before) * 60, (after_minutes or usual_after) * 60
     with db.connect() as conn:
         moment_id = conn.execute(
-            "INSERT INTO moments (user_id, title, feeling, at, created_at, before_minutes, after_minutes)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (user_id, title, feeling, at, now, before_minutes, after_minutes),
+            "INSERT INTO moments (user_id, title, feeling, at, created_at, before_minutes, after_minutes,"
+            " note, before_line, after_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, title, feeling, at, now, before_minutes, after_minutes, note or None,
+             lines.get("before"), lines.get("after")),
         ).lastrowid
     paused = is_paused(user_id)
     try:
@@ -91,7 +94,7 @@ def add(client, user_id, title, feeling, at, now=None, before_minutes=None, afte
                         (moment_id, kind, post_at),
                     )
             else:
-                schedule(client, user_id, moment_id, kind, post_at, title, feeling, at)
+                schedule(client, user_id, moment_id, kind, post_at, feeling, note, lines.get(kind))
     except SlackApiError:
         cancel_pending(client, moment_id)
         with db.connect() as conn:
@@ -104,12 +107,11 @@ def add(client, user_id, title, feeling, at, now=None, before_minutes=None, afte
     return moment_id
 
 
-def schedule(client, user_id, moment_id, kind, post_at, title, feeling, at):
+def schedule(client, user_id, moment_id, kind, post_at, feeling, note=None, line=None):
     # Posting to a user ID lands in the app's own DM, which needs only chat:write (no im:write).
-    text = messages.checkin_text(kind, feeling, title, at)
-    resp = client.chat_scheduleMessage(
-        channel=user_id, post_at=post_at, text=text, blocks=messages.checkin_blocks(moment_id, kind, feeling, text)
-    )
+    text = messages.checkin_text(kind, feeling, line)
+    blocks = messages.checkin_blocks(moment_id, kind, feeling, text, support=safety.sounds_distressed(note or ""))
+    resp = client.chat_scheduleMessage(channel=user_id, post_at=post_at, text=text, blocks=blocks)
     with db.connect() as conn:
         conn.execute(
             "INSERT INTO checkins (moment_id, kind, post_at, channel, scheduled_message_id, status)"
@@ -210,14 +212,15 @@ def resume(client, user_id, now=None):
     with db.connect() as conn:
         conn.execute("UPDATE users SET paused = 0, resumed_at = ? WHERE user_id = ?", (now, user_id))
         rows = conn.execute(
-            "SELECT c.id, c.moment_id, c.kind, c.post_at, m.title, m.feeling, m.at FROM checkins c"
+            "SELECT c.id, c.moment_id, c.kind, c.post_at, m.feeling, m.note, m.before_line, m.after_line FROM checkins c"
             " JOIN moments m ON m.id = c.moment_id"
             " WHERE m.user_id = ? AND c.status = 'paused' AND c.post_at >= ?",
             (user_id, now + MIN_LEAD),
         ).fetchall()
     for r in rows:
         try:
-            schedule(client, user_id, r["moment_id"], r["kind"], r["post_at"], r["title"], r["feeling"], r["at"])
+            schedule(client, user_id, r["moment_id"], r["kind"], r["post_at"], r["feeling"], r["note"],
+                     r[f"{r['kind']}_line"])
         except SlackApiError:
             continue  # leave it paused rather than lose it
         with db.connect() as conn:

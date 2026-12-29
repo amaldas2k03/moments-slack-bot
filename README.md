@@ -21,9 +21,9 @@ That led to four product rules:
 
 | Feature | How it works |
 |---|---|
-| **Add a moment** (global shortcut, `/dost add`, or *Tell me what's coming up* on the Home tab) | Title, date and time, and optionally a feeling (nervous, dread, unsure, ready, excited). The form shows when Dost will message you and what it will say, and *Change times* sets both timings for this moment. Rejects past times, times beyond Slack's 120-day scheduling limit, and moments within 24 hours of another active one (finished or stopped moments don't count). Schedules two DMs with `chat.scheduleMessage`: before and after (15 and 60 minutes unless you choose otherwise; the defaults are set in `.env`). |
+| **Add a moment** (global shortcut, `/dost add`, or *Tell me what's coming up* on the Home tab) | Title, date and time, and optionally a feeling (nervous, dread, unsure, ready, excited). You can also say what's on your mind about it. The form shows when Dost will message you, and *Change times* sets both timings for this moment. Rejects past times, times beyond Slack's 120-day scheduling limit, and moments within 24 hours of another active one (finished or stopped moments don't count). Schedules two DMs with `chat.scheduleMessage`: before and after (15 and 60 minutes unless you choose otherwise; the defaults are set in `.env`). |
 | **Edit a moment** (*Change* on the Home tab) | Change anything about an upcoming moment. The new check-ins are scheduled first and the old ones cancelled after, so a Slack error leaves the original as it was. |
-| **Check-in replies** | Before: Thanks / Skip the follow-up. After: Went well / It was okay / It was rough / Rather not say. Replies are prewritten and vary with the feeling. "Went well" offers to add another moment. No extra message is sent. If you said you were nervous or dreading it, the "before" message also has *Breathe first*. |
+| **Check-in replies** | If you said what's on your mind, Groq writes both messages for that moment when you save it. If you didn't, or if the AI fails or writes something unsuitable, Dost sends prewritten ones. Before: Thanks / Skip the follow-up. After: Went well / It was okay / It was rough / Rather not say. Replies to your taps are prewritten and vary with the feeling. "Went well" offers to add another moment. No extra message is sent. If you said you were nervous or dreading it, the "before" message also has *Breathe first*. |
 | **Auto-pause** | Hourly. If your last two "after" check-ins each went 24 hours with no tap, check-ins pause and you get one message saying so. |
 | **Talk this through** (message shortcut) | Safety check first, then a calm reading of the selected message and a suggested reply from Groq, for reference. Buttons switch the reply between *Calm and direct*, *Buy time* and *Set a boundary*. Below that you can write your own and press *Check how this sounds*. Nothing is saved or logged. |
 | **How might this land?** (global shortcut, or *Check a message* on the Home tab) | Paste a message you're about to send. Dost either says it sounds good and shows it ready to copy, or says how it may come across and suggests a kinder version, and you can change yours and check again. Same safety checks and privacy as *Talk this through*. |
@@ -69,10 +69,10 @@ Nothing here is requested unless someone presses *Connect Google Calendar*. The 
 
 ## Privacy
 
-- **Stored:** your Slack user ID, moment titles, times, feelings and check-in timings, your usual timings, which button you tapped (a code like `went_well`, never free text), whether you paused, whether you've been welcomed, usage events (user ID, event name, timestamp) and, if you connect Google Calendar, an encrypted Google token.
-- **Never stored or logged:** messages you run through *Talk this through*, drafts you check, the AI's output, and any text that matches the safety patterns. Logging stays at INFO because Bolt's DEBUG logging prints request payloads.
-- **Sent to a third party:** only the text of a message you choose with *Talk this through*, or a draft you check with *How might this land?* or *Check how this sounds*, goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
-- **From Google Calendar, if you connect it:** titles and start times for the next 7 days, fetched only when you open the picker. Slack receives the list in order to show it to you. Events you don't pick are never stored or logged, and calendar data isn't sent to Groq unless you paste it there yourself.
+- **Stored:** your Slack user ID, moment titles, times, feelings, what's on your mind and the check-ins written from it, check-in timings, your usual timings, which button you tapped (a code like `went_well`, never free text), whether you paused, whether you've been welcomed, usage events (user ID, event name, timestamp) and, if you connect Google Calendar, an encrypted Google token.
+- **Never stored or logged:** messages you run through *Talk this through*, drafts you check, what the AI says about them, and any text that matches the safety patterns. Logging stays at INFO because Bolt's DEBUG logging prints request payloads.
+- **Sent to a third party:** if you fill in *What's on your mind about it?*, that note, the title and the feeling go to Groq to write your check-ins. The form says so under the field. Leave it blank and nothing from the moment is sent. Otherwise only the text of a message you choose with *Talk this through*, or a draft you check with *How might this land?* or *Check how this sounds*, goes to Groq, and the app tells you so before and after. Groq's own data policy applies.
+- **From Google Calendar, if you connect it:** titles and start times for the next 7 days, fetched only when you open the picker. Slack receives the list in order to show it to you. Events you don't pick are never stored or logged, and calendar data isn't sent to Groq unless you add a note to a moment you picked (its title goes with the note) or paste it there yourself.
 - **Received but not used:** Slack includes your username and the channel you're in with each shortcut, tap or command. The bot doesn't use, store or log them, or anything you type after `/dost`.
 - **Not recorded:** opening *Find support* or *I need a minute* is deliberately not logged as an event.
 - **Kept for 90 days:** an hourly job deletes moments (with their check-ins) 90 days after the moment, and usage events 90 days after they happened. Your user ID, pause setting, usual timings and welcome flag stay until *Delete everything*, so a pause is never undone by the clean-up. A Google token stays until you disconnect, *Delete everything*, or Google ends the access.
@@ -83,7 +83,7 @@ Nothing here is requested unless someone presses *Connect Google Calendar*. The 
 
 ```
 Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
-                         │          └── messages.py (prewritten text)
+                         │          └── messages.py (prewritten text and fallbacks)
                          ├── home.py (App Home + modals, support.json)
                          ├── safety.py (keyword check)
                          ├── llm.py ── Groq API
@@ -203,6 +203,7 @@ The pytest suite covers:
 - scheduling, skipping the "before" message, the 120-day limit and the 24-hour rule, including finished and stopped moments
 - cancelling, and undoing on failure
 - answers and stop
+- check-ins written by the AI: the prewritten fallback, risky and distressed notes, keeping the words when only the time changes, and pausing
 - editing, including a Slack failure halfway, and which check-in timing wins
 - past moments and *Looking back*
 - pause/resume, and auto-pause including the 24-hour boundary and resume
@@ -233,6 +234,7 @@ This is one run of 15 invented messages judged by one person, so it shows how th
 
 - **Keyword safety checks miss things:** indirect phrasing ("there's no way forward"), other languages, slang and typos. They can also flag harmless text, like "I want to die laughing". This is a safety net, not a classifier, and its patterns should be reviewed with clinicians before real use. The AI's output goes through the same patterns, so it has the same gaps.
 - ***How might this land?*, *Buy time* and *Set a boundary* aren't in the evaluation set.** In a quick try on six invented drafts, *How might this land?* kept a "no" and a deadline firm, but it once softened a fact ("the numbers are wrong" became "seem off") and answered a Hinglish draft in English. In a separate check, its "sounds good" verdict passed 7 fine or firm messages and flagged 6 blaming or sulky ones, but it is still the AI's opinion.
+- **AI-written check-ins aren't in the evaluation set.** Their tone hasn't been measured, only that unusable ones are replaced.
 - **"Delivered" is inferred** from send time and status, because the bot can't read DMs. A message Slack failed to deliver would still count, and a message cancelled less than about 5 minutes before sending is marked `cancelled` even though Slack still sends it.
 - **Deleting a moment deletes its check-ins,** so it drops out of the check-in metrics. Events stay for 90 days or until *Delete everything*.
 - **Workplace support contacts are sample data.** Replace them in `support.json`.
@@ -252,7 +254,7 @@ This is one run of 15 invented messages judged by one person, so it shows how th
 
 **Permissions as a feature.** Two bot scopes run everything on Slack: check-ins, the Home tab, modals, shortcuts and `/dost`. Google Calendar is a separate, optional permission that you give to Google, not Slack. Four tempting scopes were left out. The cost: delivery is inferred rather than confirmed, and the bot can't know your timezone.
 
-**Safety and AI.** AI is used in two places only, *Talk this through* and *How might this land?*, and only when you ask. Check-ins, replies and safety messages are all prewritten, so every word there was chosen, not generated. Text is checked before it goes to the AI, and the AI's answer is checked before you see it. The evaluation showed the limit of that: keywords miss indirect distress.
+**Safety and AI.** AI is used in three places: *Talk this through*, *How might this land?*, and check-ins for moments where you said what's on your mind. Leave that blank and your check-ins are prewritten. Replies to your taps and safety messages always are. A note that sounds distressed isn't sent to the AI: the check-ins stay prewritten and add a *Find support* button. Text is checked before it goes to the AI, and the AI's answer is checked before you see it. The evaluation showed the limit of that: keywords miss indirect distress.
 
 **Measurement.** Three numbers, none of which score how anyone feels: how many check-ins get a tap (is it useful?), how many answers skip the check-in (is it noise?), and how many people add a second moment within a week (is it worth coming back to?).
 

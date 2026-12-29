@@ -109,25 +109,36 @@ def minutes(values, block_id):
 @app.view("add_moment")
 def submit_moment(ack, body, view, client):
     # Slack waits 3s for ack. We validate and schedule first so we can show errors inside the modal;
-    # that is a local query plus two quick API calls, or up to four when editing.
+    # that is a local query plus two quick API calls, or up to four when editing. With a note, the AI writes first.
     user_id = body["user"]["id"]
     form = home.read_form(view)
-    title, at = form["title"].strip(), form["at"]
+    title, note, at = form["title"].strip(), form["note"].strip(), form["at"]
     editing = form["id"]
 
     if not title:
         return ack(response_action="errors", errors={"title": "Give it a short name."})
-    if safety.is_risky(title):
+    if safety.is_risky(title) or safety.is_risky(note):
         return ack(response_action="update", view=home.safety_modal())  # nothing is saved
     error = moments.validate(user_id, at, ignore_id=editing, after_minutes=form["after"])
     if error:
         return ack(response_action="errors", errors={"when": error})
+    old = moments.get(user_id, editing) if editing else None
+    lines, write = {}, bool(note)
+    if note and old and (old["title"], old["note"], old["feeling"]) == (title, note, form["feeling"]):
+        lines, write = {"before": old["before_line"], "after": old["after_line"]}, False  # nothing new to say
+    if write:
+        ack()  # the AI can take longer than Slack waits, so close the form first
+        lines = llm.checkin_lines(title, messages.FEELINGS.get(form["feeling"], ""), note)
     try:
         moments.add(client, user_id, title, form["feeling"], at, before_minutes=form["before"],
-                    after_minutes=form["after"], replaces=editing)
+                    after_minutes=form["after"], replaces=editing, note=note, lines=lines)
     except SlackApiError:
+        if write:  # the form is already closed
+            client.chat_postMessage(channel=user_id, text=messages.NOT_SAVED.format(title=messages.escape(title)))
+            return
         return ack(response_action="errors", errors={"when": "Slack couldn't schedule that. Please try again."})
-    ack()
+    if not write:
+        ack()
     publish_home(client, user_id)
 
 

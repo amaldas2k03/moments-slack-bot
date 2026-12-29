@@ -135,9 +135,9 @@ def test_slack_failure_rolls_back(client):
         assert conn.execute("SELECT COUNT(*) FROM checkins").fetchone()[0] == 0
 
 
-def test_checkin_text_escapes_title():
+def test_checkin_text_escapes_what_the_ai_wrote():
     import messages
-    out = messages.checkin_text("before", "nervous", "<!channel> & co", NOW)
+    out = messages.checkin_text("before", "nervous", "<!channel> & co")
     assert "&lt;!channel&gt; &amp; co" in out
 
 

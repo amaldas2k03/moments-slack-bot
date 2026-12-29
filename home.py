@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, NO_FEELING, WELCOME, WELCOME_NOTE, escape, preview,
-                      slack_clock, slack_time)
+from messages import (BUTTONS, EXAMPLES, FEELING_EMOJI, FEELINGS, NO_FEELING, WELCOME, WELCOME_NOTE, escape, slack_clock,
+                      slack_time)
 
 SUPPORT = json.loads((Path(__file__).parent / "support.json").read_text(encoding="utf-8"))
 
@@ -66,11 +66,12 @@ def new_form(usual, now, moment=None):
     """What the moment form starts with. usual: this person's (before, after) minutes. moment: the one to edit."""
     if moment:
         return {"id": moment["id"], "title": moment["title"], "at": moment["at"], "feeling": moment["feeling"],
-                "before": moment["before_minutes"], "after": moment["after_minutes"], "times": False}
+                "before": moment["before_minutes"], "after": moment["after_minutes"], "times": False,
+                "note": moment["note"] or ""}
     # The next half hour that still leaves room for the "before" message.
     at = -(-(now + usual[0] * 60 + 60) // HALF_HOUR) * HALF_HOUR
     return {"id": None, "title": "", "at": at, "feeling": NO_FEELING, "before": None, "after": None,
-            "times": False}
+            "times": False, "note": ""}
 
 
 def read_form(view):
@@ -78,6 +79,7 @@ def read_form(view):
     form = json.loads(view["private_metadata"])
     typed = {block_id: next(iter(fields.values())) for block_id, fields in view["state"]["values"].items()}
     form["title"] = typed["title"].get("value") or ""
+    form["note"] = typed["note"].get("value") or ""
     form["at"] = typed["when"].get("selected_date_time")
     for key in ("before", "after"):
         if key in typed:  # only there once "Change times" has been tapped
@@ -108,7 +110,7 @@ def rows(label, blocks):
 
 
 def message_preview(form, usual, now, paused):
-    """When Dost will write and what it will say."""
+    """When Dost will write, and why. Not the words: they're often written only once the form is saved."""
     heading = section("*I'll message you*")
     if not form["times"]:
         heading["accessory"] = button("Change times", "moment:times")
@@ -118,10 +120,14 @@ def message_preview(form, usual, now, paused):
         return [heading]
     before, after = form["before"] or usual[0], form["after"] or usual[1]
     shown = []
-    for kind, post_at in (("before", form["at"] - before * 60), ("after", form["at"] + after * 60)):
+    for why, post_at in (("To wish you luck", form["at"] - before * 60), ("To ask how it went", form["at"] + after * 60)):
         if post_at >= now + 60:  # moments.add skips a check-in that is closer than this
-            shown.append(f">{slack_time(post_at)}\n>\u201c{preview(kind, form['feeling'])}\u201d")
+            shown.append(f">{slack_time(post_at)}\n>{why}")
     return [heading, section("\n\n".join(shown))] if shown else [heading]
+
+
+NOTE_HINT = ("I use this to write your messages. It goes to Groq, an AI service, with the event name "
+             "and how you feel.")
 
 
 def moment_modal(form, usual, now, paused=False, opening=False):
@@ -137,6 +143,10 @@ def moment_modal(form, usual, now, paused=False, opening=False):
         when["initial_date_time"] = form["at"]
     feelings = [button(f"{FEELING_EMOJI[key]} {label}", f"moment:feeling:{key}", key,
                        style="primary" if key == form["feeling"] else None) for key, label in FEELING_CHIPS.items()]
+    note = {"type": "plain_text_input", "action_id": "value", "max_length": 300,
+            "placeholder": text("e.g. I'll blank on the numbers")}
+    if form["note"]:
+        note["initial_value"] = form["note"]
     times = []
     if form["times"]:
         for key, label, choices, minutes in (("before", "How long before?", BEFORE_CHOICES, usual[0]),
@@ -154,9 +164,9 @@ def moment_modal(form, usual, now, paused=False, opening=False):
         "close": text("Never mind"),
         "blocks": [
             rows("Your moment", [
-                context(":lock: This stays between us. Nobody else sees it."),
                 field("title", "What is it?", title),
                 {**field("when", "When is it?", when), "dispatch_action": True},
+                {**field("note", "What's on your mind about it?", note), "optional": True, "hint": text(NOTE_HINT)},
             ]),
             {"type": "divider"},
             rows("How you feel", [
@@ -425,7 +435,9 @@ def safety_modal(sent_to_ai=False, someone_else=False):
 def privacy_modal():
     return info_modal("What I can see", [
         section("*What I can see*\n"
-                "- The moments you add: title, time, how you feel about it and when to check in\n"
+                "- The moments you add: title, time, how you feel about it, what's on your mind and when to check in. "
+                "If you say what's on your mind, I send that, the title and the feeling to Groq, an AI provider, "
+                "to write your check-ins, and save them with the moment\n"
                 "- Which check-in buttons you tap\n"
                 "- What Slack sends with every tap or command, such as your username and the channel "
                 "you're in. I don't use or save those\n"
@@ -433,7 +445,7 @@ def privacy_modal():
                 "land?*. It is sent to Groq, an AI provider, to write a reply, and I never save it\n"
                 "- If you connect Google Calendar: titles and start times on your main calendar for the next 7 days, "
                 "only when you open the picker. Slack shows you the list, and I save only what you pick. "
-                "It never goes to Groq"),
+                "It only goes to Groq if you add what's on your mind, and then just the title"),
         section("*What I can't see*\n"
                 "- Any channel, DM or message you haven't chosen to show me\n"
                 "- Your profile, email or timezone\n"

@@ -21,7 +21,10 @@ CREATE TABLE IF NOT EXISTS moments (
     at INTEGER NOT NULL,          -- unix time of the moment
     created_at INTEGER NOT NULL,
     before_minutes INTEGER,       -- "before" timing chosen for this moment; NULL means the person's usual
-    after_minutes INTEGER         -- the same for "after"
+    after_minutes INTEGER,        -- the same for "after"
+    note TEXT,                    -- what they said is on their mind, if anything
+    before_line TEXT,             -- the check-ins the AI wrote from the note; NULL means prewritten ones
+    after_line TEXT
 );
 
 -- One row per scheduled DM. channel + scheduled_message_id let us cancel it.
@@ -53,6 +56,9 @@ NEW_COLUMNS = [
     ("users", "after_minutes", "INTEGER"),
     ("moments", "before_minutes", "INTEGER"),
     ("moments", "after_minutes", "INTEGER"),
+    ("moments", "note", "TEXT"),
+    ("moments", "before_line", "TEXT"),
+    ("moments", "after_line", "TEXT"),
     ("users", "google_token", "TEXT"),
 ]
 

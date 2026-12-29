@@ -64,10 +64,10 @@ def test_an_answered_checkin_shrinks_to_the_title_and_a_reply(client):
     assert messages.REPLIES["not_now"]["nervous"] in moments.answer(client, "U1", f"{moment_id}:before", "not_now")
 
 
-def test_checkins_never_put_a_day_mid_sentence():
+def test_every_feeling_has_its_own_check_ins():
     for kind in ("before", "after"):
-        for feeling in (*messages.FEELINGS, messages.NO_FEELING):
-            assert "date_short_pretty" not in messages.checkin_text(kind, feeling, "Demo", NOW)
+        lines = [messages.checkin_text(kind, feeling) for feeling in (*messages.FEELINGS, messages.NO_FEELING)]
+        assert all(lines) and "\u2014" not in "".join(lines)
 
 
 def test_stop_on_before_cancels_the_after_message(client):

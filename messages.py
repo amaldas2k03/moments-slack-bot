@@ -1,4 +1,4 @@
-"""Prewritten check-in text. No LLM: the words here are chosen, not generated."""
+"""Prewritten text. Check-ins use it unless someone said what's on their mind and the AI wrote theirs (llm.py)."""
 
 FEELINGS = {
     "excited": "Excited",
@@ -17,25 +17,24 @@ FEELING_EMOJI = {
     "excited": ":star-struck:",
 }
 
-# A check-in is a headline and one line that depends on the feeling. The form shows that line before anything is sent.
 HEADLINES = {"before": "*{title}* starts at {time}.", "after": "*{title}* should be done now."}
 
 BEFORE = {
-    "excited": "Hope it's as good as you're expecting!",
-    "nervous": "Nerves often just mean it matters to you.",
-    "unsure": "You don't need it all figured out to show up.",
-    "dreading": "Getting through it is enough. One slow breath first can help.",
-    "ready": "You've got this. Good luck!",
-    "none": "Heads up, it's almost time. Good luck!",
+    "excited": "Ooh, it's nearly time. Go enjoy it!",
+    "nervous": "Deep breath first. Rooting for you!",
+    "unsure": "You don't need it all figured out. Just show up, I'm rooting for you.",
+    "dreading": "Just get through the first five minutes. I'm rooting for you.",
+    "ready": "Go get 'em!",
+    "none": "Good luck in there! I'll check in after.",
 }
 
 AFTER = {
-    "excited": "How did it go?",
-    "nervous": "You got through it. How did it go?",
-    "unsure": "How did it turn out?",
-    "dreading": "Whatever happened, you got through it. How was it?",
-    "ready": "How did it go?",
-    "none": "Hey, how did it go?",
+    "excited": "So?! Was it as good as you hoped?",
+    "nervous": "Phew, that's behind you. How'd it go?",
+    "unsure": "How'd it turn out?",
+    "dreading": "It's over! How was it?",
+    "ready": "So, how'd it go?",
+    "none": "How'd it go?",
 }
 
 
@@ -88,6 +87,8 @@ AUTO_PAUSED = (
     "No problem at all. You can resume any time from my Home tab."
 )
 
+NOT_SAVED = "Slack couldn't save *{title}* just now. Please add it again from my Home tab."
+
 EXAMPLES = "• Presenting at the team review\n• An appraisal with my manager\n• First day on a new project"
 
 WELCOME = (
@@ -127,13 +128,9 @@ def headline(kind, title, at):
     return HEADLINES[kind].format(title=escape(title), time=slack_clock(at))
 
 
-def preview(kind, feeling):
-    """The line under the headline."""
-    return (BEFORE if kind == "before" else AFTER)[feeling]
-
-
-def checkin_text(kind, feeling, title, at):
-    return f"{headline(kind, title, at)}\n{preview(kind, feeling)}"
+def checkin_text(kind, feeling, line=None):
+    """line: what the AI wrote for this moment, if anything."""
+    return escape(line) if line else (BEFORE if kind == "before" else AFTER)[feeling]
 
 
 def answered_text(kind, choice, feeling, title, at):
@@ -144,7 +141,8 @@ def answered_text(kind, choice, feeling, title, at):
     return f"{headline(kind, title, at)}\n{reply}"
 
 
-def checkin_blocks(moment_id, kind, feeling, text):
+def checkin_blocks(moment_id, kind, feeling, text, support=False):
+    """support: add a Find support button, because what they wrote sounded like real distress."""
     breathe = []
     if kind == "before" and feeling in ("nervous", "dreading"):
         breathe = [{"type": "button", "text": {"type": "plain_text", "text": "Breathe first"}, "action_id": "breathe"}]
@@ -157,6 +155,7 @@ def checkin_blocks(moment_id, kind, feeling, text):
                 {"type": "button", "text": {"type": "plain_text", "text": label},
                  "action_id": f"checkin:{answer}", "value": f"{moment_id}:{kind}"}
                 for answer, label in BUTTONS[kind]
-            ],
+            ] + ([{"type": "button", "text": {"type": "plain_text", "text": "Find support"},
+                   "action_id": "find_support"}] if support else []),
         },
     ]

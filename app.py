@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import re
@@ -10,6 +11,7 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 from slack_sdk.errors import SlackApiError
 
 import db
+import gcal
 import home
 import llm
 import messages
@@ -24,8 +26,9 @@ app = App(token=os.environ["SLACK_BOT_TOKEN"])
 
 
 def publish_home(client, user_id):
+    calendar = "connected" if gcal.connected(user_id) else "connect" if gcal.enabled() else None
     view = home.home_view(moments.upcoming(user_id), moments.is_paused(user_id),
-                          moments.past(user_id), moments.looking_back(user_id))
+                          moments.past(user_id), moments.looking_back(user_id), calendar)
     client.views_publish(user_id=user_id, view=view)
 
 
@@ -130,6 +133,70 @@ def submit_moment(ack, body, view, client):
     publish_home(client, user_id)
 
 
+# --- Google Calendar (optional) ---
+
+@app.action("connect_calendar")
+def on_connect_calendar(ack, body, client):
+    ack()
+    if gcal.enabled():
+        view = home.connect_modal(gcal.start(body["user"]["id"]))
+        client.views_open(trigger_id=body["trigger_id"], view=view)
+
+
+@app.action("google_sign_in")
+def on_google_sign_in(ack):
+    ack()  # the button is a link, but Slack still expects an answer
+
+
+@app.view("connect_calendar")
+def submit_connect_calendar(ack, body, view, client):
+    user_id = body["user"]["id"]
+    error = gcal.check_code(user_id, view["state"]["values"]["code"]["value"]["value"])
+    if error:
+        return ack(response_action="errors", errors={"code": error})
+    ack(response_action="update", view=home.calendar_message("Connecting..."))
+    result = ("Connected. *Pick from my calendar* is now on my Home tab." if gcal.finish(user_id)
+              else "Sorry, I couldn't connect just now. Please try again from my Home tab.")
+    client.views_update(view_id=view["id"], view=home.calendar_message(result))
+    publish_home(client, user_id)
+
+
+@app.action("pick_from_calendar")
+def on_pick_from_calendar(ack, body, client):
+    ack()
+    user_id = body["user"]["id"]
+    # trigger_id expires in about 3 seconds, so open a placeholder before asking Google.
+    opened = client.views_open(trigger_id=body["trigger_id"], view=home.calendar_message("Looking at your calendar..."))
+    status, events = gcal.events(user_id)
+    client.views_update(view_id=opened["view"]["id"], view=home.calendar_modal(status, events))
+    if status == "disconnected":
+        publish_home(client, user_id)
+
+
+@app.action("choose_event")
+def on_choose_event(ack, body, action, client):
+    ack()
+    # Only fills in the usual form. Nothing is saved until it's submitted, which runs the usual checks.
+    user_id = body["user"]["id"]
+    form = {**home.new_form(moments.usual_minutes(user_id), int(time.time())), **json.loads(action["value"])}
+    client.views_update(view_id=body["view"]["id"], view=moment_view(user_id, form))
+
+
+def disconnect_calendar(body, client):
+    opened = client.views_open(trigger_id=body["trigger_id"], view=home.calendar_message("Disconnecting..."))
+    result = ("Google Calendar is disconnected, and I've deleted my access." if gcal.disconnect(body["user"]["id"])
+              else "I've deleted my access, but couldn't confirm it with Google. To be sure, remove Dost at "
+                   "https://myaccount.google.com/connections.")
+    client.views_update(view_id=opened["view"]["id"], view=home.calendar_message(result))
+
+
+@app.action("disconnect_calendar")
+def on_disconnect_calendar(ack, body, client):
+    ack()
+    disconnect_calendar(body, client)
+    publish_home(client, body["user"]["id"])
+
+
 # --- Check-in replies ---
 
 @app.action(re.compile(r"^checkin:"))
@@ -187,8 +254,13 @@ def on_resume(ack, body, client):
 @app.action("delete_everything")
 def on_delete_everything(ack, body, client):
     ack()  # Slack's confirm dialog has already asked "are you sure?"
-    moments.delete_everything(client, body["user"]["id"])
-    client.views_update(view_id=body["view"]["id"], view=home.deleted_modal())
+    user_id = body["user"]["id"]
+    try:
+        revoked = gcal.disconnect(user_id)  # also drops a half-finished connection
+    finally:  # nothing about Google may stop the deletion
+        moments.delete_everything(client, user_id)
+    if body.get("view", {}).get("type") == "modal":  # a Home tab drawn before this moved to Settings has no modal
+        client.views_update(view_id=body["view"]["id"], view=home.deleted_modal(revoked))
     publish_home(client, body["user"]["id"])
 
 
@@ -280,5 +352,7 @@ def hourly_jobs():
 
 if __name__ == "__main__":
     db.init()
+    if gcal.enabled():
+        gcal.start_server()
     threading.Thread(target=hourly_jobs, daemon=True).start()
     SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start()

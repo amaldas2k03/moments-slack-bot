@@ -172,7 +172,7 @@ def settings_modal(chosen, default):
              "accessory": button("Delete", "delete_everything", style="danger", confirm=confirm(
                  "Delete everything?",
                  "This cancels every pending check-in and permanently removes all your moments, answers "
-                 "and usage records. It can't be undone.",
+                 "and usage records. It also disconnects Google Calendar if you connected it. It can't be undone.",
                  "Delete everything"))},
         ],
     }
@@ -216,11 +216,17 @@ def more_help():
     ]
 
 
-def home_view(upcoming, paused, past=(), looking_back=()):
+def home_view(upcoming, paused, past=(), looking_back=(), calendar=None):
+    """calendar: "connect" to offer Google Calendar, "connected" once it is, None if it isn't set up."""
+    calendar_buttons = {"connect": [button("Connect Google Calendar", "connect_calendar")],
+                        "connected": [button("Pick from my calendar", "pick_from_calendar")]}.get(calendar, [])
+    disconnect = [button("Disconnect Google Calendar", "disconnect_calendar", confirm=confirm(
+        "Disconnect Google Calendar?", "Moments you've already added will stay.", "Disconnect"))]
     blocks = [
         section("Hey :wave: I'm Dost. If something big is coming up at work, tell me about it. I'll message you "
                 "right before it starts and ask how it went afterward. It stays between us."),
-        {"type": "actions", "elements": [button("Tell me what's coming up", "open_add_moment", style="primary")]},
+        {"type": "actions", "elements": [
+            button("Tell me what's coming up", "open_add_moment", style="primary"), *calendar_buttons]},
         {"type": "divider"},
         {"type": "header", "text": text("Coming up")},
     ]
@@ -271,17 +277,63 @@ def home_view(upcoming, paused, past=(), looking_back=()):
             button("Find support", "find_support"),
             button("What I can and can't see", "privacy"),
             button("Tell a colleague", "tell_colleague"),
+            *(disconnect if calendar == "connected" else []),
         ]},
     ]
     return {"type": "home", "blocks": blocks}
 
 
-def deleted_modal():
-    return info_modal("Settings", [section("Done. Everything I had about you is deleted. A check-in due in the next few minutes may still arrive.")])
+def deleted_modal(google_revoked=True):
+    done = "Done. Everything I had about you is deleted. A check-in due in the next few minutes may still arrive."
+    if not google_revoked:
+        done += ("\n\nI couldn't confirm it with Google. To be sure, remove Dost at "
+                 "https://myaccount.google.com/connections.")
+    return info_modal("Settings", [section(done)])
 
 
 def info_modal(title, blocks):
     return {"type": "modal", "title": text(title), "close": text("Close"), "blocks": blocks}
+
+
+def calendar_message(message):
+    return info_modal("Google Calendar", [section(message)])
+
+
+def connect_modal(link):
+    return {
+        "type": "modal",
+        "callback_id": "connect_calendar",
+        "title": text("Google Calendar"),
+        "submit": text("Connect"),
+        "close": text("Cancel"),
+        "blocks": [
+            section("*This is optional.* Once connected, you can pick a coming event instead of typing it in.\n\n"
+                    "- I only look when you press *Pick from my calendar*\n"
+                    "- I ask Google only for titles and start times, though its permission would allow more\n"
+                    "- I never change your calendar, and only save the events you pick"),
+            {"type": "actions", "elements": [
+                {**button("1. Sign in with Google", "google_sign_in", style="primary"), "url": link}]},
+            field("code", "2. Type the code shown after you sign in",
+                  {"type": "plain_text_input", "action_id": "value", "max_length": 20}),
+            context("The link and code work once and expire after 10 minutes. Don't share either of them."),
+        ],
+    }
+
+
+def calendar_modal(status, events):
+    if status == "disconnected":
+        return calendar_message("Google has ended the connection, or I can no longer use it. Nothing is wrong with your "
+                                "moments. You can connect again from my Home tab.")
+    if status == "error":
+        return calendar_message("Sorry, I couldn't reach your calendar just now. Please try again in a minute.")
+    if not events:
+        return calendar_message("There are no timed events on your main calendar in the next 7 days.")
+    return info_modal("Pick an event", [
+        section("Which one matters to you? I won't save anything until you've checked it on the next screen."),
+        *({**section(f"*{escape(e['title'] or 'No title')}*\n{slack_time(e['at'])}"),
+           "accessory": button("Choose", "choose_event", json.dumps(e))} for e in events),
+        context("Timed events from your main calendar, next 7 days. I don't save the ones you don't pick."),
+    ])
 
 
 def support_blocks():
@@ -354,14 +406,19 @@ def privacy_modal():
                 "- What Slack sends with every tap or command, such as your username and the channel "
                 "you're in. I don't use or save those\n"
                 "- A message you choose with *Talk this through*, or a draft you paste into *How might this "
-                "land?*. It is sent to Groq, an AI provider, to write a reply, and I never save it"),
+                "land?*. It is sent to Groq, an AI provider, to write a reply, and I never save it\n"
+                "- If you connect Google Calendar: titles and start times on your main calendar for the next 7 days, "
+                "only when you open the picker. Slack shows you the list, and I save only what you pick. "
+                "It never goes to Groq"),
         section("*What I can't see*\n"
                 "- Any channel, DM or message you haven't chosen to show me\n"
                 "- Your profile, email or timezone\n"
-                "- Reactions, files or who you talk to"),
+                "- Reactions, files or who you talk to\n"
+                "- Your calendar, unless you connect it. Google's permission would let me read event details too, "
+                "but I never ask for guests, descriptions, locations or links"),
         section("*Who sees your data*\nOnly you. There are no reports for managers or anyone else. "
                 "Moments and usage records are deleted after 90 days, and *Delete everything* in "
-                "Settings removes all of it now."),
+                "Settings removes all of it now. A Google Calendar connection is stored encrypted until you disconnect it."),
     ])
 
 

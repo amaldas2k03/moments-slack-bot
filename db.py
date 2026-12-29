@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS users (
     resumed_at INTEGER NOT NULL DEFAULT 0, -- auto-pause only looks at check-ins after this
     welcomed INTEGER NOT NULL DEFAULT 0,   -- 1 once the welcome DM has been sent
     before_minutes INTEGER,                -- this person's usual timings; NULL means the default from env
-    after_minutes INTEGER
+    after_minutes INTEGER,
+    google_token TEXT                      -- Google refresh token, encrypted (gcal.py); NULL means not connected
 );
 
 CREATE TABLE IF NOT EXISTS moments (
@@ -52,6 +53,7 @@ NEW_COLUMNS = [
     ("users", "after_minutes", "INTEGER"),
     ("moments", "before_minutes", "INTEGER"),
     ("moments", "after_minutes", "INTEGER"),
+    ("users", "google_token", "TEXT"),
 ]
 
 

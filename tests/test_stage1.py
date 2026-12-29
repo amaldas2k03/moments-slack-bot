@@ -26,7 +26,7 @@ def test_init_adds_new_columns_to_an_existing_database(tmp_path, monkeypatch):
     db.init()
     db.init()  # safe to run on every start
     with db.connect() as conn:
-        assert tuple(conn.execute("SELECT * FROM users").fetchone()) == ("U1", 1, 5, 0, None, None)
+        assert tuple(conn.execute("SELECT * FROM users").fetchone()) == ("U1", 1, 5, 0, None, None, None)
         assert tuple(conn.execute("SELECT * FROM moments").fetchone()) == (1, "U1", "Demo", "nervous", 10, 5, None, None)
 
 

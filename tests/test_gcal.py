@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 
 import pytest
+from conftest import flat
 from cryptography.fernet import Fernet
 from test_app import app  # noqa: F401  (fixture)
 
@@ -218,11 +219,11 @@ def test_only_the_picked_event_is_saved_and_only_after_save(app, google, caplog)
         app.on_choose_event(MagicMock(), {"user": {"id": "U1"}, "view": {"id": "V1"}}, choose, client)
     assert database() == before and "Picked" not in caplog.text and "Private" not in caplog.text
     form = client.views_update.call_args.kwargs["view"]
-    fields = {b["block_id"]: b["element"] for b in form["blocks"] if b["type"] == "input"}
-    assert fields["title"]["initial_value"] == "Picked one"
+    fields = {b["block_id"]: b["element"] for b in flat(form) if b["type"] == "input"}
+    assert fields["title:0"]["initial_value"] == "Picked one"
     assert fields["when"]["initial_date_time"] == NOW + 86400
     kept = json.loads(form["private_metadata"])
-    assert kept["id"] is None and "initial_option" not in fields["feeling"]  # a new moment; the feeling is still yours
+    assert kept["id"] is None and kept["feeling"] == "none"  # a new moment; the feeling is still yours
     assert form["callback_id"] == "add_moment"  # so submitting it runs the usual checks
 
 

@@ -94,11 +94,9 @@ def on_edit_moment(ack, body, action, client):
 
 @app.action(re.compile(r"^moment:"))
 def on_moment_form(ack, body, action, client):
-    """Any choice in the form: draw it again so the preview matches."""
+    """Any tap or date change in the form: draw it again so the preview matches."""
     ack()
-    form = home.read_form(body["view"])
-    if action["action_id"] == "moment:times":
-        form["times"] = True
+    form = home.tap_form(home.read_form(body["view"]), action)
     client.views_update(view_id=body["view"]["id"], view=moment_view(body["user"]["id"], form))
 
 
@@ -115,10 +113,10 @@ def submit_moment(ack, body, view, client):
     user_id = body["user"]["id"]
     form = home.read_form(view)
     title, at = form["title"].strip(), form["at"]
-    editing = form["id"]
+    title_block, editing = home.title_block(form), form["id"]
 
     if not title:
-        return ack(response_action="errors", errors={"title": "Give it a short name."})
+        return ack(response_action="errors", errors={title_block: "Give it a short name."})
     if safety.is_risky(title):
         return ack(response_action="update", view=home.safety_modal())  # nothing is saved
     error = moments.validate(user_id, at, ignore_id=editing, after_minutes=form["after"])

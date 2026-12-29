@@ -100,7 +100,7 @@ Slack ──Socket Mode── app.py ── moments.py ── db.py (SQLite)
 - **Prompt-injection defences:**
   - The selected message goes inside `<message>` tags, and any such tags in the text are stripped first.
   - The system prompt says the text is data, never instructions.
-  - The output goes back only to the person who asked, as `plain_text`, so it can't create links or @mentions.
+  - The output goes back only to the person who asked, as plain text elements and never as Slack formatting, so it can't create @mentions.
   - The model has no tools and can't take any action.
 - **Fast modal.** Slack's `trigger_id` expires after about 3 seconds, so a "Thinking..." modal opens first and is updated when the AI answers.
 

@@ -95,6 +95,14 @@ def test_safety_message_speaks_to_the_right_person(status):
 def test_every_ai_result_offers_support(own_draft):
     dump = json.dumps(home.talk_modal("ok", {"reading": "r", "draft": "d"}, own_draft))
     assert '"action_id": "find_support"' in dump
+    assert "using AI, so I might have read this wrong" in dump and "sent to Groq" in dump
+
+
+def test_ai_text_is_never_sent_as_slack_formatting():
+    blocks = home.talk_modal("ok", {"reading": "<!channel> r", "draft": "<!channel> d"})["blocks"]
+    assert not any("<!channel>" in b["text"]["text"] for b in blocks
+                   if b["type"] == "section" and b["text"]["type"] == "mrkdwn")
+    assert json.dumps(blocks).count("<!channel>") == 2
 
 
 def test_dashes_are_removed_from_the_draft(groq):

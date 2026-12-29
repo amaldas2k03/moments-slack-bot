@@ -310,15 +310,17 @@ def talk_modal(status, result, own_draft=False):
     elif status == "error":
         blocks = [section("Sorry, I couldn't think this one through just now. Please try again in a minute.")]
     else:
-        # AI output goes in plain_text so it can't render links or @mentions.
+        # Reads like a friend replying, so no headings. AI output is never mrkdwn, so it can't create @mentions.
         blocks = [
-            section("*How it might land*" if own_draft else "*How I'd read it*"),
+            section("Okay, I read it the way they might." if own_draft else "Okay, I had a look. Here's my take."),
             {"type": "section", "text": text(result["reading"])},
-            section("*A kinder version*" if own_draft else "*You could say*"),
-            {"type": "section", "text": text(result["draft"])},
+            section("If you want to soften it a little, maybe:" if own_draft
+                    else "If you're not sure what to reply, maybe something like:"),
+            {"type": "rich_text", "elements": [
+                {"type": "rich_text_quote", "elements": [{"type": "text", "text": result["draft"]}]}]},
+            section("Tweak it so it sounds like you. I'm a bot using AI, so I might have read this wrong."),
             # Always offered, because the safety check can miss things.
             {"type": "actions", "elements": [button("Find support", "find_support")]},
-            context("This is an AI suggestion and may be wrong. Change it so it sounds like you."),
             context(AI_NOTICE),
         ]
     return info_modal("How might this land?" if own_draft else "Talk this through", blocks)

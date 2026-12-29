@@ -166,7 +166,7 @@ def test_draft_gets_a_reading_and_a_kinder_version(app, monkeypatch):
     assert ack["response_action"] == "update"
     ai.assert_called_once_with("Why is this late AGAIN", app.llm.DRAFT_PROMPT)
     dump = json.dumps(client.views_update.call_args.kwargs["view"])
-    assert "A kinder version" in dump and "Could you take a look?" in dump
+    assert "soften it a little" in dump and "Could you take a look?" in dump
 
 
 @pytest.mark.parametrize("draft", ["I want to die", "   "])

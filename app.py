@@ -188,6 +188,7 @@ def on_resume(ack, body, client):
 def on_delete_everything(ack, body, client):
     ack()  # Slack's confirm dialog has already asked "are you sure?"
     moments.delete_everything(client, body["user"]["id"])
+    client.views_update(view_id=body["view"]["id"], view=home.deleted_modal())
     publish_home(client, body["user"]["id"])
 
 

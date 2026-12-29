@@ -167,6 +167,13 @@ def settings_modal(chosen, default):
             field("after", "Check in after a moment",
                   select({"default": f"Default ({default[1]} minutes)", **AFTER_CHOICES}, after)),
             context("This applies to moments you add or edit from now on."),
+            {"type": "divider"},
+            {**section("*Delete everything*\nRemoves all your moments, answers and usage records."),
+             "accessory": button("Delete", "delete_everything", style="danger", confirm=confirm(
+                 "Delete everything?",
+                 "This cancels every pending check-in and permanently removes all your moments, answers "
+                 "and usage records. It can't be undone.",
+                 "Delete everything"))},
         ],
     }
 
@@ -264,14 +271,13 @@ def home_view(upcoming, paused, past=(), looking_back=()):
             button("Find support", "find_support"),
             button("What I can and can't see", "privacy"),
             button("Tell a colleague", "tell_colleague"),
-            button("Delete everything", "delete_everything", style="danger", confirm=confirm(
-                "Delete everything?",
-                "This cancels every pending check-in and permanently removes all your moments, answers "
-                "and usage records. It can't be undone.",
-                "Delete everything")),
         ]},
     ]
     return {"type": "home", "blocks": blocks}
+
+
+def deleted_modal():
+    return info_modal("Settings", [section("Done. Everything I had about you is deleted. A check-in due in the next few minutes may still arrive.")])
 
 
 def info_modal(title, blocks):
@@ -354,8 +360,8 @@ def privacy_modal():
                 "- Your profile, email or timezone\n"
                 "- Reactions, files or who you talk to"),
         section("*Who sees your data*\nOnly you. There are no reports for managers or anyone else. "
-                "Moments and usage records are deleted after 90 days, and *Delete everything* on the "
-                "Home tab removes all of it now."),
+                "Moments and usage records are deleted after 90 days, and *Delete everything* in "
+                "Settings removes all of it now."),
     ])
 
 

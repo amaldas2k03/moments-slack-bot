@@ -147,9 +147,13 @@ def test_home_lists_upcoming_with_delete_buttons_and_slack_dates(client):
     assert f"<!date^{NOW + 3 * DAY}^" in dump
     assert '"action_id": "delete_moment"' in dump
     assert '"action_id": "resume"' in dump
-    delete_all = next(b for blk in view["blocks"] if blk["type"] == "actions"
-                      for b in blk["elements"] if b["action_id"] == "delete_everything")
-    assert "confirm" in delete_all
+
+
+def test_delete_everything_is_in_settings_and_asks_first():
+    assert "delete_everything" not in json.dumps(home.home_view([], paused=False))
+    blocks = home.settings_modal((None, None), (15, 60))["blocks"]
+    [delete_all] = [b["accessory"] for b in blocks if "accessory" in b]
+    assert delete_all["action_id"] == "delete_everything" and "confirm" in delete_all
 
 
 def test_moment_stays_on_home_until_its_after_checkin(client):

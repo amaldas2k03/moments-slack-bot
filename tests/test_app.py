@@ -219,6 +219,15 @@ def test_settings_form_saves_the_choices(app):
     assert moments.settings("U1") == (10, None)
 
 
+def test_deleting_everything_updates_the_home_tab_and_says_so(app, client):
+    submit(app, client)
+    slack = MagicMock()
+    app.on_delete_everything(MagicMock(), {"user": {"id": "U1"}, "view": {"id": "V1", "type": "modal"}}, slack)
+    assert moments.upcoming("U1") == []
+    slack.views_publish.assert_called_once()
+    assert "is deleted" in json.dumps(slack.views_update.call_args.kwargs["view"])
+
+
 # --- How might this land? ---
 
 def reading(ok=False, support=False):
